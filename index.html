@@ -285,7 +285,8 @@ const S = {
 
 function loadCart() { try { const c = JSON.parse(localStorage.getItem(LS('cart'))); if (c && Array.isArray(c.lines)) S.cart = c; } catch (e) { /* ignore */ } }
 function saveCart() { try { localStorage.setItem(LS('cart'), JSON.stringify(S.cart)); } catch (e) { /* ignore */ } }
-function clearCart() { S.cart = { customer: null, lines: [], mode: 'cash', cash: '', momo: '', trans: '', disc: '', discPct: false, date: '' }; saveCart(); }
+function clearCart() { S.cart = { customer: null, lines: [], mode: 'cash', cash: '', momo: '', trans: '', disc: '', discPct: false, date: '', nostock: false }; saveCart(); }
+document.addEventListener('change', ev => { if (ev.target && ev.target.id === 'snost' && S.session && S.session.role === 'admin') { S.cart.nostock = !!ev.target.checked; saveCart(); } });
 document.addEventListener('change', ev => { if (ev.target && ev.target.id === 'sdate' && S.session && S.session.role === 'admin') { S.cart.date = ev.target.value && ev.target.value <= today() ? ev.target.value : ''; saveCart(); render(); } });
 
 /* ---------------- network ---------------- */
@@ -418,15 +419,35 @@ function registerSW() {
 /* ---------------- UI helpers ---------------- */
 let toastT;
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 2600); }
-function sheet(html) {
-  closeSheet();
+let _sheetHtml = null, _sheetStack = [], _sheetHist = false, _histIgnore = 0;
+const sheetIsForm = h => /data-act="[A-Za-z]*(Save|Preview|Go|Confirm)[A-Za-z]*"/.test(h || '');
+function sheet(html, isBack) {
+  const old = $('#ov'), oldSh = old && old.firstChild, oldTitle = oldSh ? ((oldSh.querySelector('h2') || {}).textContent || '') : null, keep = oldSh ? oldSh.scrollTop : 0;
+  if (old) old.remove();
   const ov = document.createElement('div'); ov.className = 'ov'; ov.id = 'ov';
   ov.innerHTML = '<div class="sheet" role="dialog"><button class="x" data-act="close" aria-label="Close">×</button>' + html + '</div>';
   ov.addEventListener('click', e => { if (e.target === ov) closeSheet(); });
   document.body.appendChild(ov);
-  return ov.firstChild;
+  const ns = ov.firstChild, nt = (ns.querySelector('h2') || {}).textContent || '';
+  if (!old) _sheetStack.length = 0;
+  else if (_sheetHtml != null && !isBack && nt !== oldTitle) { if (sheetIsForm(_sheetHtml)) _sheetStack.length = 0; else _sheetStack.push({ html: _sheetHtml }); }
+  if (oldSh && nt === oldTitle && !isBack) ns.scrollTop = keep;   // adding an item no longer jumps back to the top
+  _sheetHtml = html;
+  if (_sheetStack.length) ns.insertAdjacentHTML('afterbegin', '<button data-act="sheetBack" style="display:block;border:0;background:transparent;font-size:15px;font-weight:700;color:var(--violet,#6B21A8);padding:2px 0 8px;min-height:0">← Back</button>');
+  if (!old && !_sheetHist) { history.pushState({ es: 'sheet' }, ''); _sheetHist = true; }
+  return ns;
 }
-function closeSheet() { const o = $('#ov'); if (o) o.remove(); }
+function closeSheet() { const o = $('#ov'); if (o) o.remove(); _sheetStack.length = 0; _sheetHtml = null; if (_sheetHist) { _sheetHist = false; _histIgnore++; history.back(); } }
+window.addEventListener('popstate', () => {
+  if (_histIgnore > 0) { _histIgnore--; return; }
+  const o = $('#ov');
+  if (o) {
+    if (_sheetStack.length) { const prev = _sheetStack.pop(); sheet(prev.html, true); history.pushState({ es: 'sheet' }, ''); _sheetHist = true; }
+    else { o.remove(); _sheetHtml = null; _sheetHist = false; }
+    return;
+  }
+  if (S.tabHist && S.tabHist.length) { S.tab = S.tabHist.pop(); render(); window.scrollTo(0, 0); }
+});
 // the keyboard's Next / Enter key moves to the next box in a form; on the last box it does what it always did
 document.addEventListener('keydown', ev => {
   if (ev.key !== 'Enter' || ev.isComposing) return;
@@ -561,7 +582,7 @@ const unShort = u => UNS[u] || String(u || 'ctn').toLowerCase();
 const lineName = l => l.per > 1 ? l.p + ' (' + unShort(l.un) + ' of ' + l.per + ')' : l.p;
 function pcsLeft(name) {
   const st = S.cache && S.cache.stk, k = kk(name); if (!st || !(k in st)) return null;
-  let v = st[k]; S.queue.concat(S.applied || []).forEach(o => { if (o.type === 'sale') (o.items || []).forEach(i => { if (kk(i.p) === k) v -= i.q * (i.per > 1 ? i.per : 1); }); });
+  let v = st[k]; S.queue.concat(S.applied || []).forEach(o => { if (o.type === 'sale' && String(o.id).indexOf('OLD') !== 0) (o.items || []).forEach(i => { if (kk(i.p) === k) v -= i.q * (i.per > 1 ? i.per : 1); }); });
   return r2(v);
 }
 function fmtPcs(v, pr) {
@@ -588,9 +609,9 @@ function sellHTML() {
   const cu = cust && d.customers.find(x => kk(x.name) === kk(cust));
   let h = '<div class="card"><button class="pick" data-act="pickcust"><span class="muted">Customer</span><b>' + esc(cust || 'Choose customer') + '</b></button>' +
     (cu && cu.balance > 0 ? '<p class="small red" style="margin:8px 0 0">Owes ' + money(cu.balance) + ' already</p>' : '') +
-    (d.customers.some(x => x.balance > 0.004) ? '<button class="btn sm block" data-act="owing" style="margin-top:8px">Customers who owe (' + d.customers.filter(x => x.balance > 0.004).length + ') · collect payment</button>' : '') +
+    '<button class="btn sm block" data-act="recs" style="margin-top:8px">Receipts of the last 30 days · find by customer' + (S.session.role === 'admin' ? ' or delete' : '') + '</button>' + (d.customers.some(x => x.balance > 0.004) ? '<button class="btn sm block" data-act="owing" style="margin-top:8px">Customers who owe (' + d.customers.filter(x => x.balance > 0.004).length + ') · collect payment</button>' : '') +
     (wsShop() ? '<div class="seg" style="margin-top:10px"><button class="' + (c.ws ? '' : 'on') + '" data-act="wsmode" data-w="0">Retail</button><button class="' + (c.ws ? 'on' : '') + '" data-act="wsmode" data-w="1">Wholesale</button></div>' : '') +
-    (S.session.role === 'admin' ? '<label style="margin:10px 0 0;font-size:13px">Sale date (change it to record an older sale)</label><input id="sdate" type="date" value="' + esc(c.date && c.date <= today() ? c.date : today()) + '" max="' + today() + '">' + (c.date && c.date < today() ? '<p class="small red" style="margin:4px 0 0">This sale will be recorded on ' + esc(c.date) + '.</p>' : '') : '') + '</div>';
+    (S.session.role === 'admin' ? '<label style="margin:10px 0 0;font-size:13px">Sale date (change it to record an older sale)</label><input id="sdate" type="date" value="' + esc(c.date && c.date <= today() ? c.date : today()) + '" max="' + today() + '">' + (c.date && c.date < today() ? '<p class="small red" style="margin:4px 0 0">This sale will be recorded on ' + esc(c.date) + '.</p>' : '') + '<label style="margin:10px 0 0;display:flex;gap:8px;align-items:center;font-size:13px"><input id="snost" type="checkbox" style="width:auto;min-height:0"' + (c.nostock ? ' checked' : '') + '> Old receipt: do not change stock</label>' : '') + '</div>';
   if (!prods.length) h += '<div class="empty">No ' + word(1) + ' yet.<br>' + (S.session.role === 'admin' ? 'Add them in Setup.' : 'Connect to the internet once to load them.') + '</div>';
   const cats = Array.from(new Set(prods.map(p => p.cat).filter(Boolean))).sort((a, b) => a.localeCompare(b));
   if (S.pcat && !cats.includes(S.pcat)) S.pcat = '';
@@ -602,7 +623,7 @@ function sellHTML() {
     h += '<div class="card"><div class="row between"><h3 style="margin:0">Basket</h3><button class="btn sm danger" data-act="clearcart">Clear</button></div>' +
       c.lines.map((l, i) => { const pr = prodOf(l.p), lv = pcsLeft(l.p); return '<div class="line"><div class="nm">' + esc(l.p) +
         (pr && pr.per > 1 ? ' <span class="seg" style="display:inline-flex;margin-left:6px;vertical-align:middle"><button style="padding:3px 9px;font-size:12px" class="' + (l.per > 1 ? '' : 'on') + '" data-act="lunit" data-i="' + i + '" data-u="pcs">Pcs</button><button style="padding:3px 9px;font-size:12px" class="' + (l.per > 1 ? 'on' : '') + '" data-act="lunit" data-i="' + i + '" data-u="pk">' + esc(unShort(pr.un)) + '</button></span>' : '') +
-        (lv !== null ? '<div class="small ' + (lv - l.q * (l.per > 1 ? l.per : 1) < 0 ? 'red' : 'muted') + '" style="font-weight:600">' + (lv <= 0 ? 'None left in stock' : 'Left: ' + fmtPcs(lv, pr)) + '</div>' : '') + '</div><div class="amt" id="lt' + i + '">' + money(l.q * l.u) + '</div>' +
+        (lv !== null && !(S.cart && S.cart.nostock) ? '<div class="small ' + (lv - l.q * (l.per > 1 ? l.per : 1) < 0 ? 'red' : 'muted') + '" style="font-weight:600">' + (lv <= 0 ? 'None left in stock' : 'Left: ' + fmtPcs(lv, pr)) + '</div>' : '') + '</div><div class="amt" id="lt' + i + '">' + money(l.q * l.u) + '</div>' +
         '<div class="step"><button data-act="dec" data-i="' + i + '" aria-label="Less">−</button><input type="number" inputmode="decimal" min="0" step="1" value="' + l.q + '" data-in="qty" data-i="' + i + '" aria-label="Quantity"><button data-act="inc" data-i="' + i + '" aria-label="More">+</button></div>' +
         '<div class="step" style="justify-content:flex-end"><span class="small muted">price</span><input class="pr" type="number" inputmode="decimal" min="0" step="0.5" value="' + l.u + '" data-in="price" data-i="' + i + '" aria-label="Price"></div></div>'; }).join('') + '</div>';
     h += '<div class="card"><h3>Transport and discount <span class="small muted">(optional)</span></h3><div class="picker"><div><label>Transport (GH₵)</label><input type="number" inputmode="decimal" min="0" value="' + esc(c.trans || '') + '" data-in="trans" placeholder="0"></div>' +
@@ -670,7 +691,7 @@ async function saveSale() {
   const bal = r2(t - p.cash - p.momo);
   if (bal < -0.004) { toast('Paid is more than the total'); return; }
   if (bal > 0.004 && kk(c.customer) === kk(WALKIN)) { toast('Credit needs a named customer'); pickCustomerSheet(); return; }
-  const op = { type: 'sale', id: uid('B'), ts: Date.now(), date: (S.session.role === 'admin' && c.date && c.date <= today()) ? c.date : today(), time: nowTime(), customer: c.customer, items: c.lines.map(l => l.per > 1 ? ({ p: l.p, q: l.q, u: l.u, per: l.per, un: l.un }) : ({ p: l.p, q: l.q, u: l.u })).concat(extraLines()), cash: p.cash, momo: p.momo, person: S.session.name };
+  const op = { type: 'sale', id: (S.session.role === 'admin' && c.nostock) ? uid('OLD') : uid('B'), ts: Date.now(), date: (S.session.role === 'admin' && c.date && c.date <= today()) ? c.date : today(), time: nowTime(), customer: c.customer, items: c.lines.map(l => l.per > 1 ? ({ p: l.p, q: l.q, u: l.u, per: l.per, un: l.un }) : ({ p: l.p, q: l.q, u: l.u })).concat(extraLines()), cash: p.cash, momo: p.momo, person: S.session.name };
   S.queue.push(op); await putOne('queue', op);
   clearCart(); render(); syncSoon();
   receiptSheet({ id: op.id, time: op.time, date: op.date, customer: op.customer, items: op.items, total: t, cash: p.cash, momo: p.momo }, true);
@@ -689,6 +710,99 @@ function waLink(phone, text) {
   return 'https://wa.me/' + n + '?text=' + encodeURIComponent(text);
 }
 let _receipt;
+let _recRows = {};
+async function recsSheet() {
+  const admin = S.session.role === 'admin';
+  sheet('<h2>Receipts · last 30 days</h2><p class="muted small">Loading…</p>');
+  let rows = [];
+  try {
+    if (admin) { const r = await api('x', { op: 'records2', days: 30, today: today() }); if (!r.ok) { sheet('<h2>Receipts</h2><p class="muted">' + esc(errText(r.error)) + '</p><button class="btn block" data-act="close">Close</button>'); return; } rows = r.rows || []; }
+    else { const r = await api('history', { days: 30, today: today() }); if (!r.ok) { sheet('<h2>Receipts</h2><p class="muted">' + esc(errText(r.error)) + '</p><button class="btn block" data-act="close">Close</button>'); return; } (r.days || []).forEach(d => (d.rows || []).forEach(x => rows.push(Object.assign({ date: d.date }, x)))); }
+  } catch (e) { sheet('<h2>Receipts</h2><p class="muted">Needs internet.</p><button class="btn block" data-act="close">Close</button>'); return; }
+  rows = rows.filter(x => x.kind === 'sale' || (admin && x.kind === 'pay')); _recRows = {}; rows.forEach(x => { _recRows[x.id] = x; });
+  sheet('<h2>Receipts · last 30 days</h2><input id="rcq" placeholder="Type a customer name" style="margin-bottom:8px"><div id="rcl" style="max-height:58vh;overflow:auto">' + (rows.length ? rows.map(x => '<div class="rcrow card" data-q="' + esc(((x.customer || 'walk-in') + ' ' + (x.person || '')).toLowerCase()) + '" style="padding:10px;margin-bottom:6px"><div class="row between"><b>' + esc(x.customer || 'Walk-in') + '</b><b>' + money(x.total) + '</b></div><div class="small muted">' + esc(x.date) + ' ' + esc(x.time || '') + (admin ? ' · ' + esc(x.person || '') : '') + (x.kind === 'pay' ? ' · debt payment' : ' · paid ' + money(x.paid || 0)) + '</div>' + (x.items ? '<div class="small">' + esc(x.items.slice(0, 3).map(i => i.q + ' × ' + i.p).join(', ')) + (x.items.length > 3 ? '…' : '') + '</div>' : '') +
+    '<div class="row" style="gap:6px;margin-top:6px">' + (x.kind === 'sale' ? '<button class="btn sm primary" data-act="recOpen" data-id="' + esc(x.id) + '">Open receipt</button>' : '') + (admin ? '<button class="btn sm danger" data-act="recDel" data-k="' + x.kind + '" data-id="' + esc(x.id) + '" data-t="' + esc((x.customer || 'Walk-in') + ' · ' + money(x.total)) + '">Delete</button>' : '') + '</div></div>').join('') : '<div class="empty">No receipts in the last 30 days.</div>') + '</div><button class="btn block" style="margin-top:8px" data-act="close">Close</button>');
+}
+document.addEventListener('input', ev => { if (ev.target && ev.target.id === 'rcq') { const q = ev.target.value.trim().toLowerCase(); document.querySelectorAll('.rcrow').forEach(r => { r.style.display = !q || r.dataset.q.indexOf(q) >= 0 ? '' : 'none'; }); } });
+let _recD = null;
+async function recDelGo(btn) {
+  const reason = ($('#rcr') || {}).value.trim(); if (reason.length < 3) { toast('Please give a reason'); return; }
+  btn.disabled = true; btn.textContent = 'Deleting…'; const x = _recD;
+  try {
+    const r = await api('x', { op: 'delete', kind: x.k, id: x.id, detail: x.t + ' · ' + reason });
+    if (!r.ok && r.error !== 'not_found') { toast(errText(r.error)); btn.disabled = false; btn.textContent = 'Yes, delete'; return; }
+    S.queue = S.queue.filter(o => o.id !== x.id); S.applied = (S.applied || []).filter(o => o.id !== x.id);
+    try { await delOne('queue', x.id); await delOne('applied', x.id); } catch (e) { /* none */ }
+    toast('Deleted'); await refreshCache(); recsSheet();
+  } catch (e) { toast('Needs internet to delete'); btn.disabled = false; btn.textContent = 'Yes, delete'; }
+}
+/* ---------------- PAYMENT RECEIPT (picture, PDF or text) after any payment ---------------- */
+async function payRcptImage(p) {
+  const c = cfg(), W = 720, pad = 40, c1 = c.c1 || '#7A1F3D', lines = p.lines || [], bal = p.balance || 0;
+  const extra = bal > 0.004 ? (c.momo ? 2 : 0) + (c.bank ? 2 : 0) : 0, H = 360 + lines.length * 46 + extra * 36 + 200;
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const g = cv.getContext('2d'), F = s => s + 'px system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif';
+  g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); g.fillStyle = c1; g.fillRect(0, 0, W, 150);
+  const logo = await loadImg(logoSrc());
+  if (logo) { g.fillStyle = '#fff'; g.fillRect(pad - 6, 29, 98, 98); g.drawImage(logo, pad, 35, 86, 86); }
+  g.fillStyle = '#fff'; { let fs = 36; g.font = F('bold ' + fs); while (fs > 20 && g.measureText(bizName()).width > W - pad * 2 - 112) { fs -= 2; g.font = F('bold ' + fs); } g.fillText(bizName(), pad + 112, 72); }
+  g.font = F(22); g.fillText([c.tagline, [c.phone, c.phone2].filter(Boolean).join(' / ')].filter(Boolean).join('  ·  ').slice(0, 52), pad + 112, 108);
+  let y = 200; g.fillStyle = '#241B2F'; g.font = F('bold 26'); g.fillText('PAYMENT RECEIPT', pad, y);
+  g.font = F(22); g.fillStyle = '#6E6479'; g.textAlign = 'right'; g.fillText((p.date || today()) + '  ' + String(p.time || '').slice(0, 5), W - pad, y); g.textAlign = 'left';
+  y += 38; g.fillStyle = '#241B2F'; g.font = F(24); g.fillText('Customer: ' + String(p.customer || '').slice(0, 34), pad, y);
+  if (p.what) { y += 34; g.font = F(22); g.fillStyle = '#6E6479'; g.fillText('For: ' + String(p.what).slice(0, 46), pad, y); }
+  y += 22; g.strokeStyle = '#E4DDEB'; g.lineWidth = 2; g.beginPath(); g.moveTo(pad, y); g.lineTo(W - pad, y); g.stroke();
+  lines.forEach(l => { y += 46; g.font = F((l[2] ? 'bold ' : '') + (l[2] ? 28 : 24)); g.fillStyle = l[3] || '#241B2F'; g.textAlign = 'left'; g.fillText(String(l[0]), pad, y); g.textAlign = 'right'; g.fillText(String(l[1] || ''), W - pad, y); });
+  g.textAlign = 'left'; g.font = F(22); g.fillStyle = '#6E6479';
+  if (bal > 0.004 && c.momo) { y += 56; g.fillText('Pay by MoMo: ' + c.momo, pad, y); if (c.momoName) { y += 32; g.fillText('Name: ' + c.momoName, pad, y); } }
+  if (bal > 0.004 && c.bank) { const bp = String(c.bank).split(' · '); let ln = ''; const out = []; bp.forEach(x => { if (ln && (ln + ' · ' + x).length > 44) { out.push(ln); ln = x; } else ln = ln ? ln + ' · ' + x : x; }); if (ln) out.push(ln); out.slice(0, 3).forEach((t, k) => { y += k ? 32 : 34; g.fillText(t, pad, y); }); }
+  y += 56; g.textAlign = 'center'; g.fillStyle = c1; g.font = F('italic 24'); g.fillText(String(c.note || 'Thank you for your business').slice(0, 48), W / 2, y);
+  y += 40; g.fillStyle = '#9A90A6'; g.font = F(18); g.fillText('Powered by EasySales · 020 320 7240', W / 2, y);
+  if (p.stamp) { g.save(); g.translate(W / 2, 330 + lines.length * 22); g.rotate(-0.3); g.globalAlpha = 0.2; g.strokeStyle = p.stamp[1]; g.fillStyle = p.stamp[1]; g.lineWidth = 8; g.font = F('bold 84'); const tw = g.measureText(p.stamp[0]).width; g.strokeRect(-tw / 2 - 26, -76, tw + 52, 108); g.textAlign = 'center'; g.fillText(p.stamp[0], 0, 4); g.restore(); }
+  return new Promise(res => cv.toBlob(res, 'image/png'));
+}
+let _pr = null, _prK = '', _prB = null, _prF = null;
+const prKey = p => JSON.stringify([p.customer, p.what, p.date, p.time, p.lines]);
+const prSlug = p => String(p.customer || 'customer').replace(/[^A-Za-z0-9]+/g, '-').slice(0, 20);
+async function prBlob(p) { const k = prKey(p); if (_prB && _prK === k) return _prB; _prB = await payRcptImage(p); _prK = k; _prF = null; return _prB; }
+async function prPdfFile(p) {
+  const png = await prBlob(p); if (_prF) return _prF;
+  const bmp = await createImageBitmap(png), cv = document.createElement('canvas'); cv.width = bmp.width; cv.height = bmp.height;
+  const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height); g.drawImage(bmp, 0, 0);
+  const jb = await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.9)), bytes = new Uint8Array(await jb.arrayBuffer());
+  _prF = new File([pdfOneJpeg(bytes, cv.width, cv.height)], 'Payment-receipt-' + prSlug(p) + '-' + (p.date || today()) + '.pdf', { type: 'application/pdf' });
+  return _prF;
+}
+function payRcptSheet(p) {
+  p.date = p.date || today(); p.time = p.time || nowTime(); _pr = p;
+  sheet('<h2>Payment receipt</h2><div class="card" style="padding:10px"><b>' + esc(p.customer) + '</b>' + (p.what ? '<div class="small muted">' + esc(p.what) + '</div>' : '') +
+    p.lines.map(l => '<div class="row between" style="padding:3px 0' + (l[2] ? ';font-weight:700' : '') + (l[3] ? ';color:' + l[3] : '') + '"><span>' + esc(l[0]) + '</span><span>' + esc(l[1] || '') + '</span></div>').join('') + '</div>' +
+    '<button class="btn primary block" style="margin:10px 0 6px;background:#16A34A;border-color:#16A34A" data-act="prImg">Send receipt picture on WhatsApp</button>' +
+    '<button class="btn block" style="margin-bottom:6px;border-color:#16A34A;color:#16A34A" data-act="prPdf">Send receipt PDF on WhatsApp</button>' +
+    (canShareFiles() ? '' : '<p class="small muted" style="margin:0 0 6px">This browser cannot send files directly. The file is saved, then attach it in WhatsApp.</p>') +
+    '<div class="row"><button class="btn violet grow" data-act="prText">Text only</button><button class="btn grow" data-act="close">Close</button></div>');
+  prBlob(p).then(() => prPdfFile(p)).catch(() => {});
+}
+async function prShare(kind, btn) {
+  const p = _pr; if (!p) return; const lab = btn ? btn.textContent : ''; if (btn) { btn.disabled = true; btn.textContent = 'Preparing…'; }
+  try {
+    const file = kind === 'pdf' ? await prPdfFile(p) : new File([await prBlob(p)], 'Payment-receipt-' + prSlug(p) + '-' + p.date + '.png', { type: 'image/png' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      try { await navigator.share({ files: [file], title: 'Payment receipt' }); }
+      catch (e) { if (e && e.name === 'AbortError') return; if (e && e.name === 'NotAllowedError') { toast('Receipt is ready. Tap the button again to send it.'); return; } throw e; }
+    } else {
+      const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; document.body.appendChild(a); a.click(); a.remove();
+      toast('Saved. Now attach it in WhatsApp.');
+      if (p.phone) setTimeout(() => window.open(waLink(p.phone, ''), '_blank', 'noopener'), 900);
+    }
+  } catch (e) { toast('Could not make the receipt on this phone'); }
+  finally { if (btn) { btn.disabled = false; btn.textContent = lab; } }
+}
+function prText() {
+  const p = _pr; if (!p) return;
+  const msg = bizName() + ' - payment receipt\n' + p.date + '\nCustomer: ' + p.customer + (p.what ? '\nFor: ' + p.what : '') + '\n' + p.lines.filter(l => l[1]).map(l => l[0] + ': ' + l[1]).join('\n') + '\nThank you.';
+  window.open(waLink(p.phone || '', msg), '_blank', 'noopener');
+}
 function owingSheet() {
   const list = derived().customers.filter(c => c.balance != null && c.balance > 0.004).sort((a, b) => b.balance - a.balance);
   sheet('<h2>Customers who owe</h2>' + (list.length ? '<p class="muted" style="margin-top:0">Tap a name to collect. Total owed ' + money(sum(list, c => c.balance)) + '</p><div style="max-height:56vh;overflow:auto">' +
@@ -892,8 +1006,12 @@ function collectSheet(name) {
 async function savePayment(name) {
   const cash = r2(+$('#pc').value || 0), momo = r2(+$('#pm').value || 0);
   if (cash + momo <= 0) { toast('Enter the amount received'); return; }
+  const cu0 = derived().customers.find(x => kk(x.name) === kk(name)), before = cu0 && cu0.balance != null ? cu0.balance : null;
   const op = { type: 'payment', id: uid('P'), ts: Date.now(), date: today(), time: nowTime(), customer: name, cash, momo, person: S.session.name };
   S.queue.push(op); await putOne('queue', op); closeSheet(); render(true); toast('Payment saved: ' + money(cash + momo)); syncSoon();
+  const amt = r2(cash + momo), after = before == null ? null : r2(before - amt);
+  payRcptSheet({ customer: name, phone: cu0 && cu0.phone, what: 'Payment on account', balance: after || 0, stamp: after != null && after <= 0.004 ? ['PAID', '#1E7B4F'] : ['PART PAID', '#B26A00'],
+    lines: [['Payment received', money(amt), true], cash ? ['In cash', money(cash)] : null, momo ? ['By MoMo', money(momo)] : null, before != null ? ['Balance before', money(before)] : null, after != null ? (after > 0.004 ? ['Balance now', money(after), true, '#B3261E'] : ['Fully paid', '', true, '#1E7B4F']) : null].filter(Boolean) });
 }
 
 /* ---------------- OWNER: DASHBOARD ---------------- */
@@ -1048,7 +1166,8 @@ const ACT = {
   sync: () => syncNow(true),
   menu: () => sheet('<h2>Menu</h2><div class="stats"><div class="stat wide"><span>Signed in as</span><b style="font-size:17px">' + esc(S.session.name) + '</b></div></div><br><button class="btn block" data-act="sync2">Send & refresh now</button><br><button class="btn danger block" data-act="logout2">Sign out</button><p class="small muted">EasySales version 3 · ' + S.queue.length + ' not sent</p>'),
   sync2: () => { closeSheet(); syncNow(true); }, logout2: () => { closeSheet(); logout(); },
-     tab: d => { S.tab = d.t; closeSheet(); render(); window.scrollTo(0, 0); if (d.t === 'dash' || d.t === 'cash') { if (navigator.onLine) fetchReport(); } if (d.t === 'setup' && navigator.onLine) loadLists(); if (d.t === 'history') loadHistory(); },
+     sheetBack: () => { const prev = _sheetStack.pop(); if (prev) sheet(prev.html, true); },
+  tab: d => { if (d.t !== S.tab) { S.tabHist = S.tabHist || []; S.tabHist.push(S.tab); if (S.tabHist.length > 20) S.tabHist.shift(); setTimeout(() => history.pushState({ es: 'tab' }, ''), 90); } S.tab = d.t; closeSheet(); render(); window.scrollTo(0, 0); if (d.t === 'dash' || d.t === 'cash') { if (navigator.onLine) fetchReport(); } if (d.t === 'setup' && navigator.onLine) loadLists(); if (d.t === 'history') loadHistory(); },
   update: () => { if (swReg && swReg.waiting) swReg.waiting.postMessage('SKIP'); },
   hideios: () => { localStorage.setItem(LS('ios'), '1'); render(true); },
   install: async () => { if (S.installEvt) { S.installEvt.prompt(); await S.installEvt.userChoice; S.installEvt = null; render(true); } },
@@ -1088,6 +1207,13 @@ const ACT = {
   pcat: d => { S.pcat = d.c; render(true); },
   shareimg: () => { if (_receipt) shareReceipt(_receipt); },
   owing: () => owingSheet(),
+  prImg: (d, btn) => prShare('img', btn),
+  prPdf: (d, btn) => prShare('pdf', btn),
+  prText: () => prText(),
+  recs: () => recsSheet(),
+  recOpen: d => { const x = _recRows[d.id]; if (x) receiptSheet({ id: x.id, date: x.date, time: x.time, customer: x.customer, items: x.items || [], total: x.total, cash: x.cash != null ? x.cash : (x.paid || 0), momo: x.momo || 0 }, false); },
+  recDel: d => { _recD = d; sheet('<h2>Delete this?</h2><p class="muted" style="margin:0">' + esc(d.t) + '</p><p class="small">The sale and its payments are removed, and the items go back into stock. This cannot be undone.</p><label>Reason</label><input id="rcr" autocomplete="off" placeholder="Example: wrong customer, entered twice"><br><button class="btn danger block" data-act="recDelGo">Yes, delete</button><button class="btn block" style="margin-top:6px" data-act="recs">Back</button>'); },
+  recDelGo: (d, btn) => recDelGo(btn),
   remindOwe: d => { const c = derived().customers.find(x => kk(x.name) === kk(d.n)); if (!c || !c.phone) { toast('No phone number for this customer'); return; } window.open(waLink(c.phone, 'Hello ' + c.name + ', this is ' + bizName() + '. A friendly reminder that you owe ' + money(c.balance) + '.' + (cfg().momo ? ' You can pay by MoMo ' + cfg().momo + (cfg().momoName ? ' (' + cfg().momoName + ')' : '') + '.' : '') + ' Thank you.'), '_blank', 'noopener'); },
   sharepdf: (d, btn) => { if (_receipt) shareReceiptPdf(_receipt, btn); },
   rmphoto: () => { S.newPhoto = ''; const i = $('#eimg'); if (i) i.src = logoSrc(); toast('Picture will be removed when you save'); },
@@ -1197,7 +1323,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Enter' && $('#lkey') 
 
 window.KL = {
   paintSave: () => paintStatus(), pcsLeft, stockTag, fmtPcs, lineName, prodOf,
-  S, ACT, ERR, ICON, LS, api, uid, waLink, word, bizName, cfg, logoSrc, receiptImage, kvGet, kvSet, shrinkImage, loadPhotos, esc, money, r2, sum, kk, $, today, nowTime, toast, sheet, closeSheet, putOne, delOne, derived, fetchReport, refreshCache, syncSoon, errText, WALKIN,
+  S, ACT, ERR, ICON, LS, api, uid, waLink, payReceipt: p => payRcptSheet(p), word, bizName, cfg, logoSrc, receiptImage, kvGet, kvSet, shrinkImage, loadPhotos, esc, money, r2, sum, kk, $, today, nowTime, toast, sheet, closeSheet, putOne, delOne, derived, fetchReport, refreshCache, syncSoon, errText, WALKIN,
   fn: n => ({ render, tabsFor, historyHTML, receiptSheet, cashHTML }[n]),
   setFn: (n, f) => { if (n === 'render') render = f; else if (n === 'tabsFor') tabsFor = f; else if (n === 'historyHTML') historyHTML = f; else if (n === 'receiptSheet') receiptSheet = f; else if (n === 'cashHTML') cashHTML = f; }
 };

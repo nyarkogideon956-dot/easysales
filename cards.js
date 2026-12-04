@@ -219,7 +219,11 @@
       const r = await api('cards', { op: 'pay', no: C.v.no, cash, momo });
       if (!r.ok) { toast(errText(r.error)); btn.disabled = false; return; }
       toast('Payment saved: ' + money(cash + momo)); KL.refreshCache && KL.refreshCache();
+      const cv0 = C.v, paidAll = r2(r.paid != null ? r.paid : (cv0.paid || 0) + cash + momo), balNow = r2(cv0.price - paidAll);
+      const rcpt = { customer: cv0.customer, phone: cv0.phone, what: (cv0.kind === 'Tailoring' ? 'Sewing order ' : 'Repair ') + cv0.no + ' · ' + cv0.item, balance: balNow, stamp: balNow <= 0.004 ? ['PAID', '#1E7B4F'] : ['PART PAID', '#B26A00'],
+        lines: [['Payment received', money(cash + momo), true], cash ? ['In cash', money(cash)] : null, momo ? ['By MoMo', money(momo)] : null, ['Total price', money(cv0.price)], ['Paid so far', money(paidAll)], balNow > 0.004 ? ['Balance left', money(balNow), true, '#B3261E'] : ['Fully paid', '', true, '#1E7B4F']].filter(Boolean) };
       if (collect && r2(C.v.balance - cash - momo) <= 0.004) await setStatus('Collected'); else { await load(); view(C.v.no); }
+      setTimeout(() => KL.payReceipt(rcpt), 80);
     } catch (e) { toast('Needs internet'); btn.disabled = false; }
   };
   const wa = (p, t) => { let n = String(p || '').replace(/[^\d]/g, ''); if (n.startsWith('0')) n = '233' + n.slice(1); window.open('https://wa.me/' + n + '?text=' + encodeURIComponent(t), '_blank', 'noopener'); };

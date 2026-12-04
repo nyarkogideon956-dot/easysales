@@ -449,9 +449,8 @@
       const msg = bizName() + ' - payment received\n' + today() + '\nFrom: ' + nj.customer + '\nJob: ' + nj.no + (nj.title ? ' (' + nj.title + ')' : '') + '\nAmount: ' + money(cash + momo) + (cash && momo ? ' (cash ' + money(cash) + ', MoMo ' + money(momo) + ')' : momo ? ' (MoMo)' : ' (cash)') +
         '\nPaid so far: ' + money(nj.received) + (nj.value ? '\nStill to pay: ' + money(left) : '') + '\nThank you.';
       let n = String(nj.phone || '').replace(/[^\d]/g, ''); if (n.startsWith('0')) n = '233' + n.slice(1);
-      sheet('<h2>Payment saved</h2><p>' + money(cash + momo) + ' from ' + esc(nj.customer) + '.<br>Still to collect: <b>' + money(left) + '</b></p>' +
-        '<a class="btn primary block" style="background:#16A34A;border-color:#16A34A;text-decoration:none" target="_blank" href="https://wa.me/' + n + '?text=' + encodeURIComponent(msg) + '">Send receipt on WhatsApp</a>' +
-        '<button class="btn block" style="margin-top:8px" data-act="jOpen" data-no="' + esc(nj.no) + '">Back to the job</button>');
+      KL.payReceipt({ customer: nj.customer, phone: nj.phone, what: 'Job ' + nj.no + (nj.title ? ' · ' + nj.title : ''), balance: nj.value ? left : 0, stamp: nj.value ? (left <= 0.004 ? ['PAID', '#1E7B4F'] : ['PART PAID', '#B26A00']) : null,
+        lines: [['Payment received', money(cash + momo), true], cash ? ['In cash', money(cash)] : null, momo ? ['By MoMo', money(momo)] : null, nj.value ? ['Job value', money(nj.value)] : null, ['Paid so far', money(nj.received)], nj.value ? (left > 0.004 ? ['Still to pay', money(left), true, '#B3261E'] : ['Fully paid', '', true, '#1E7B4F']) : null].filter(Boolean) });
       render(true);
     } catch (e) { toast('Needs internet'); btn.disabled = false; }
   };
@@ -854,8 +853,8 @@
       if (!B.stock) return h + '<div class="empty">Loading…</div>';
       const tr = B.stock.filter(p => p.tracked), un = B.stock.filter(p => !p.tracked);
       h += '<div class="stats"><div class="stat"><span>Stock value (cost)</span><b style="font-size:17px">' + money(sum(tr, p => Math.max(0, p.level) * p.cost)) + '</b></div><div class="stat"><span>Low</span><b class="' + (tr.some(p => p.low) ? 'red' : '') + '">' + tr.filter(p => p.low).length + '</b></div></div>';
-      h += '<div class="card" style="padding:4px 14px">' + (tr.length ? tr.map(p => '<div class="item"><span class="grow"><span class="nm">' + esc(p.name) + '</span><br><span class="small muted">in ' + fq(p.in, p) + ' · sold ' + fq(p.sold, p) + (p.adj ? ' · counted ' + (p.adj > 0 ? '+' : '') + p.adj : '') + (p.cost ? ' · cost ' + money(p.cost) : ' · <span class="amber">no cost price</span>') + '</span></span><span class="right"><b class="' + (p.low || p.level <= 0 ? 'red' : '') + '" style="font-size:' + (p.per ? 15 : 18) + 'px">' + fq(p.level, p) + '</b><br>' + (p.level <= 0 ? '<span class="badge red">out</span>' : p.low ? '<span class="badge red">low</span>' : '<span class="small muted">left</span>') + '</span></div>').join('') : '<div class="empty">Tap + Stock in when goods arrive.</div>') + '</div>';
-      if (un.length) h += '<p class="small muted">Not counted yet: ' + un.map(p => esc(p.name)).join(', ') + '</p>';
+      h += '<div class="card" style="padding:4px 14px">' + (tr.length ? tr.map(p => '<div class="item"><span class="grow"><span class="nm">' + esc(p.name) + '</span><br><span class="small muted">in ' + fq(p.in, p) + ' · sold ' + fq(p.sold, p) + (p.adj ? ' · counted ' + (p.adj > 0 ? '+' : '') + p.adj : '') + (p.cost ? ' · cost ' + money(p.cost) : ' · <span class="amber">no cost price</span>') + '</span></span><span class="right"><b class="' + (p.low || p.level <= 0 ? 'red' : '') + '" style="font-size:' + (p.per ? 15 : 18) + 'px">' + fq(p.level, p) + '</b><br>' + (p.level <= 0 ? '<span class="badge red">out</span>' : p.low ? '<span class="badge red">low</span>' : '<span class="small muted">left</span>') + '<br><button class="btn sm" style="margin-top:4px;padding:2px 8px;font-size:11px" data-act="stkOff" data-p="' + esc(p.name) + '">Stop tracking</button></span></div>').join('') : '<div class="empty">Tap + Stock in when goods arrive.</div>') + '</div>';
+      if (un.length) h += '<p class="small muted">Not counted yet: ' + un.map(p => p.off ? esc(p.name) + ' <button class="btn sm" style="padding:1px 8px;font-size:11px" data-act="stkOn" data-p="' + esc(p.name) + '">Track again</button>' : esc(p.name)).join(', ') + '</p>';
       return h;
     }
     if (B.mtab === 'exp') {
@@ -903,6 +902,9 @@
       '<br><button class="btn primary block" data-act="sSave" data-k="' + k + '">Save</button>');
     const sel = $('#sp'); if (sel) sel.addEventListener('change', () => stockForm(k, sel.value));
   }
+  const stkSet = async (name, off) => { try { const r = await api('biz', { op: 'stockOff', product: name, off }); if (!r.ok) { toast(errText(r.error)); return; } toast(off ? 'Stock is no longer tracked for ' + name : 'Tracking ' + name + ' again'); loadStock(); } catch (e) { toast('Needs internet'); } };
+  ACT.stkOff = d => { if (confirm('Stop tracking stock for ' + d.p + '? Sales will not change its stock and it will not warn you.')) stkSet(d.p, true); };
+  ACT.stkOn = d => stkSet(d.p, false);
   ACT.sIn = d => stockForm('stockIn', d && d.p);
   ACT.sCount = d => stockForm('stockCount', d && d.p);
   ACT.sSave = async (d, btn) => {

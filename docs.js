@@ -62,7 +62,7 @@
   function docsHTML() {
     const L = D.list;
     let h = '<div class="chips" style="margin-top:6px">' + Object.keys(T).map(k => '<button class="chip ' + (D.type === k ? 'on' : '') + '" data-act="dType" data-k="' + k + '">' + T[k] + (k === 'PF' || k === 'EST' ? 's' : k === 'INV' ? 's' : 's') + '</button>').join('') + '</div>';
-    h += '<button class="btn primary block" data-act="dNew" data-k="' + D.type + '" style="margin:6px 0 4px">+ New ' + T[D.type].toLowerCase() + '</button>';
+    h += '<button class="btn primary block" data-act="dNew" data-k="' + D.type + '" style="margin:6px 0 4px">+ New ' + T[D.type].toLowerCase() + '</button><input id="dsq" placeholder="Search a customer name or number" value="' + esc(D.q || '') + '" style="margin:6px 0">';
     if (!L) return h + '<div class="empty">' + (navigator.onLine ? 'Loading…' : 'Connect to the internet once to load documents.') + '</div>';
     const mine = L.filter(d => d.type === D.type);
     if (D.type === 'INV') {
@@ -71,15 +71,17 @@
       h += '<div class="stats" style="grid-template-columns:repeat(3,1fr);margin-top:8px"><div class="stat"><span>Paid</span><b class="green" style="font-size:16px">' + money(paid) + '</b></div><div class="stat"><span>Unpaid</span><b style="font-size:16px">' + money(owed) + '</b></div><div class="stat"><span>Overdue</span><b class="red" style="font-size:16px">' + money(over) + '</b></div></div>';
     }
     if (!mine.length) return h + '<div class="empty">No ' + T[D.type].toLowerCase() + 's yet.</div>';
-    h += '<div class="card" style="padding:4px 14px">' + mine.slice(0, 150).map(d => {
-      const st = status(d);
-      return '<button class="item" data-act="dOpen" data-no="' + esc(d.no) + '"><span class="grow"><span class="nm">' + esc(d.customer) + '</span><br><span class="small muted">' + esc(d.no) + ' · ' + esc(d.date) + (d.title ? ' · ' + esc(d.title) : '') + '</span></span><span class="right">' +
+    const dq = String(D.q || '').trim().toLowerCase();
+    h += '<div class="card" style="padding:4px 14px">' + mine.slice(0, 400).map(d => {
+      const st = status(d), qs = (d.customer + ' ' + d.no + ' ' + (d.title || '') + ' ' + (d.phone || '')).toLowerCase();
+      return '<button class="item dsrow" data-q="' + esc(qs) + '"' + (dq && qs.indexOf(dq) < 0 ? ' style="display:none"' : '') + ' data-act="dOpen" data-no="' + esc(d.no) + '"><span class="grow"><span class="nm">' + esc(d.customer) + '</span><br><span class="small muted">' + esc(d.no) + ' · ' + esc(d.date) + (d.title ? ' · ' + esc(d.title) : '') + '</span></span><span class="right">' +
         (d.type === 'WB' ? '<span class="amt">' + sum(d.data.items || [], i => i.q) + ' pcs</span>' : '<span class="amt">' + money(d.total) + '</span>') + '<br><span class="badge ' + st[1] + '">' + st[0] + '</span></span></button>';
     }).join('') + '</div>';
     if (D.loading) h += '<p class="small muted" style="text-align:center">Refreshing…</p>';
     return h;
   }
   ACT.dType = d => { D.type = d.k; render(true); };
+  document.addEventListener('input', ev => { if (ev.target.id !== 'dsq') return; D.q = ev.target.value; const q = D.q.trim().toLowerCase(); document.querySelectorAll('.dsrow').forEach(r => { r.style.display = !q || r.dataset.q.indexOf(q) >= 0 ? '' : 'none'; }); });
 
   /* ---------- money: materials + transport + labour - discount, then VAT, NHIL, GETFund on the same base ---------- */
   function docMoney(items, a) {
@@ -378,7 +380,7 @@
   });
   ACT.dAddLab = () => { readEdit(); D.edit.items.push({ p: '', q: 1, u: 0, l: 1 }); labRefresh(); };
   ACT.dDelLab = d => { readEdit(); D.edit.items.splice(+d.n, 1); labRefresh(); };
-  ACT.dAddLine = () => { readEdit(); D.edit.items.push({ p: '', q: 1, u: 0 }); editSheet(); };
+  ACT.dAddLine = () => { readEdit(); D.edit.items.push({ p: '', q: 1, u: 0 }); editSheet(); setTimeout(() => { const els = document.querySelectorAll('[data-di="p"]'), el = els[els.length - 1]; if (el) { el.scrollIntoView({ block: 'center' }); el.focus(); } }, 60); };
   ACT.dDelLine = d => { readEdit(); D.edit.items.splice(+d.n, 1); editSheet(); };
 
   /* ---------- preview before saving ---------- */
@@ -443,7 +445,9 @@
       toast('Payment saved: ' + money(cash + momo)); await loadDocs(); KL.refreshCache();
       const doc = findDoc(v.no); if (doc) viewSheet(doc);
       // receipt for this payment, with the stamp, ready for WhatsApp
-      if (doc && KL.fn('receiptSheet')) setTimeout(() => KL.fn('receiptSheet')({ id: r.id, date: today(), time: KL.nowTime(), customer: doc.customer, items: doc.data.items, total: doc.total, cash: r2((doc.paid || 0) - momo), momo: momo }, false), 50);
+      { const paidNow = cash + momo, tot = r2(v.total), paidAll = r2(r.paid != null ? r.paid : (doc ? doc.paid : 0)), bal = r2(tot - paidAll);
+        setTimeout(() => KL.payReceipt({ customer: v.customer, phone: v.phone, what: (T[v.type] || 'Invoice') + ' ' + v.no, balance: bal, stamp: bal <= 0.004 ? ['PAID', '#1E7B4F'] : ['PART PAID', '#B26A00'],
+          lines: [['Payment received', money(paidNow), true], cash ? ['In cash', money(cash)] : null, momo ? ['By MoMo', money(momo)] : null, ['Bill total', money(tot)], ['Paid so far', money(paidAll)], bal > 0.004 ? ['Balance left', money(bal), true, '#B3261E'] : ['Fully paid', '', true, '#1E7B4F']].filter(Boolean) }), 50); }
     } catch (e) { toast('Needs internet'); btn.disabled = false; btn.textContent = 'Save payment'; }
   };
   ACT.dStatus = async d => {
