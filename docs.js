@@ -275,7 +275,7 @@
         (wb ? '' : '<div class="grow"><label style="margin:0">Price</label><input data-di="u" data-n="' + n + '" type="number" inputmode="decimal" value="' + esc(i.u) + '"></div>') +
         '<button class="btn sm danger" data-act="dDelLine" data-n="' + n + '" style="align-self:flex-end" aria-label="Remove line">✕</button></div>' +
         '</div>').join('') : '<p class="small muted">No items yet.</p>') +
-      '<div class="row" style="gap:8px"><button class="btn sm grow" data-act="dAddLine">+ Add item</button>' + (wb || (KL.hasMod && !KL.hasMod('est')) ? '' : '<button class="btn sm violet grow" data-act="dEstimator">Estimator</button>') + '</div>' +
+      '<div class="row" style="gap:8px"><button class="btn sm grow" data-act="dAddLine">+ Add item</button>' + (wb || (KL.hasMod && !KL.hasMod('est')) ? '' : '<button class="btn sm violet grow" data-act="dEstimator">Estimator</button>') + '</div>' + (e.type === 'EST' || e.type === 'PF' ? '<button class="btn sm block" style="margin-top:6px" data-act="dUseJp">Use job prices on all lines</button>' : '') +
       (showLab ? '<div class="card" style="padding:12px;margin-top:10px"><b>Labour / workmanship</b><div id="lab-blk">' + labourInner(e) + '</div></div>' : '') +
       (wb ? '<div class="picker"><div><label>Vehicle number</label><input id="dv" value="' + esc(e.vehicle) + '" placeholder="GT 4512-22"></div><div><label>Driver (name, phone)</label><input id="dd" value="' + esc(e.driver) + '"></div></div>' :
         '<div class="card" style="padding:12px;margin-top:10px"><b>' + (build() ? 'Transport, discount' : 'Discount') + (useTax() ? ' and tax' : '') + '</b>' +
@@ -820,6 +820,18 @@
     try { const r = await api('docs', { op: 'rulesSet', values }); if (!r.ok) { toast(errText(r.error)); btn.disabled = false; return; } D.rules = r.rules; KL.kvSet('rules', r.rules).catch(() => {}); toast('Rules saved'); closeSheet(); } catch (e) { toast('Needs internet'); btn.disabled = false; }
   };
   /* ---------- Job prices: the price you quote on estimates and pro formas (shop price stays for sales) ---------- */
+  KL.jobPriceGet = name => { const k = Object.keys(D.jp || {}).find(x => kk(x) === kk(name)); return k ? D.jp[k] : ''; };
+  KL.jobPriceLoad = async () => {
+    if (!D.jp) { try { D.jp = (await KL.kvGet('docjp')) || {}; } catch (e) { D.jp = {}; } }
+    if (navigator.onLine) { try { const r = await api('docs', { op: 'jpGet' }); if (r.ok && r.jp) { D.jp = r.jp; KL.kvSet('docjp', r.jp).catch(() => {}); } } catch (e) { /* keep what we have */ } }
+    return D.jp;
+  };
+  KL.jobPriceSet = async (name, price) => { const r = await api('docs', { op: 'jpSet', items: [{ name, price }] }); if (!r.ok) throw new Error(r.error || 'failed'); D.jp = r.jp || {}; KL.kvSet('docjp', D.jp).catch(() => {}); };
+  ACT.dUseJp = () => {
+    readEdit(); let n = 0;
+    D.edit.items.forEach(i => { if (i.l) return; const k = Object.keys(D.jp || {}).find(x => kk(x) === kk(i.p)); if (k && D.jp[k] > 0 && +i.u !== D.jp[k]) { i.u = D.jp[k]; n++; } });
+    editSheet(); toast(n ? n + (n === 1 ? ' line' : ' lines') + ' changed to the job price' : 'No line has a job price to use');
+  };
   ACT.dJobPrices = () => {
     const list = products().slice().sort((a, b) => String(a.name).localeCompare(String(b.name)));
     sheet('<h2>Job prices</h2><p class="small muted" style="margin-top:0">Type the price you quote for work. Estimates and pro formas use it. Sales keep the shop price. Leave it empty to use the shop price.</p>' +

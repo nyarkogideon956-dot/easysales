@@ -152,9 +152,9 @@
   ACT.cfBack = () => form();
   async function thumb(file) {
     const bmp = await createImageBitmap(file); let max = 300, q = 0.6, out = '';
-    for (let k = 0; k < 6; k++) {
+    for (let k = 0; k < 8; k++) {
       const sc = Math.min(1, max / Math.max(bmp.width, bmp.height)), cv = document.createElement('canvas'); cv.width = Math.max(1, Math.round(bmp.width * sc)); cv.height = Math.max(1, Math.round(bmp.height * sc));
-      cv.getContext('2d').drawImage(bmp, 0, 0, cv.width, cv.height); out = cv.toDataURL('image/jpeg', q); if (out.length <= 22000) break; max -= 40; q -= 0.06;
+      cv.getContext('2d').drawImage(bmp, 0, 0, cv.width, cv.height); out = cv.toDataURL('image/jpeg', q); if (out.length <= 14000) break; max -= 30; q = Math.max(0.35, q - 0.05);
     }
     return out;
   }
@@ -169,7 +169,7 @@
     try {
       const r = await api('cards', body);
       if (!r.ok) { toast(errText(r.error)); btn.disabled = false; btn.textContent = 'Confirm and save'; return; }
-      if (e.photoNew && e.photo) { try { const pr = await api('cards', { op: 'photo', no: r.no, photo: e.photo }); if (pr.ok) { C.ph[r.no] = e.photo; KL.kvSet('cphotos', C.ph).catch(() => {}); } else toast('Saved, but the photo did not upload.'); } catch (x) { toast('Saved, but the photo did not upload.'); } }
+      if (e.photoNew && e.photo) { try { const pr = await api('cards', { op: 'photo', no: r.no, photo: e.photo }); if (pr.ok) { C.ph[r.no] = e.photo; KL.kvSet('cphotos', C.ph).catch(() => {}); } else toast('Saved, but the photo was not kept: ' + errText(pr.error)); } catch (x) { toast('Saved, but the photo did not upload. Check your internet and retake it.'); } }
       toast((e.no ? 'Saved ' : 'Job card ') + r.no); C.e = null; await load(); view(r.no); KL.refreshCache && KL.refreshCache();
     } catch (x) { toast('Needs internet to save'); btn.disabled = false; btn.textContent = 'Confirm and save'; }
   };

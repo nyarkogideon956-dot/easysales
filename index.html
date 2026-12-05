@@ -230,11 +230,12 @@ function shrinkImage(file, max) {
       const img = new Image();
       img.onload = () => {
         let w = img.width, h = img.height, k = Math.min(1, (max || 320) / Math.max(w, h));
-        const cv = document.createElement('canvas'); cv.width = Math.round(w * k); cv.height = Math.round(h * k);
+        let cv = document.createElement('canvas'); cv.width = Math.round(w * k); cv.height = Math.round(h * k);
         const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height); g.drawImage(img, 0, 0, cv.width, cv.height);
         let q = 0.75, out = cv.toDataURL('image/jpeg', q);
         while (out.length > 45000 && q > 0.3) { q -= 0.1; out = cv.toDataURL('image/jpeg', q); }
-        if (out.length > 45000) { cv.width = Math.round(cv.width * 0.7); cv.height = Math.round(cv.height * 0.7); g.drawImage(img, 0, 0, cv.width, cv.height); out = cv.toDataURL('image/jpeg', 0.5); }
+        let guard = 0;
+        while (out.length > 42000 && cv.width > 80 && guard++ < 8) { const nw = Math.round(cv.width * 0.8), nh = Math.round(cv.height * 0.8), c2 = document.createElement('canvas'); c2.width = nw; c2.height = nh; const g2 = c2.getContext('2d'); g2.fillStyle = '#fff'; g2.fillRect(0, 0, nw, nh); g2.drawImage(cv, 0, 0, nw, nh); cv = c2; out = cv.toDataURL('image/jpeg', 0.5); }
         res(out);
       };
       img.onerror = rej; img.src = rd.result;
@@ -466,7 +467,7 @@ const ERR = {
   bad_key: 'That key is not valid. Check it with the owner.', no_url: 'The server link is missing.', admin_only: 'Only the owner can do this.',
   missing_name: 'Please enter a name.', bad_price: 'Check the price.', bad_amount: 'Check the amount.', need_one_admin: 'There must be at least one active owner.',
   credit_needs_customer: 'Credit needs a named customer, not Walk-in.', paid_more_than_total: 'Paid is more than the total.',
-  no_items: 'Nothing in the sale.', bad_date: 'Bad date.', bad_item: 'A line in the sale is wrong.', bad_photo: 'That picture is too big. Try another one.'
+  no_items: 'Nothing in the sale.', bad_date: 'Bad date.', bad_item: 'A line in the sale is wrong.', bad_photo: 'That picture is too big. Try another one.', too_long: 'That picture is too big. Try another one.', unknown_op: 'The server needs updating (Apps Script). Ask the owner.'
 };
 const errText = e => ERR[e] || e || 'Something went wrong';
 
@@ -1100,10 +1101,12 @@ function editProdSheet(name) {
   const p = name ? S.lists.products.find(x => x.name === name) : null;
   const cats = Array.from(new Set(S.lists.products.map(x => x.cat).filter(Boolean))).sort();
   S.newPhoto = undefined;
+  if (p && KL.jobPriceLoad) KL.jobPriceLoad().then(() => { const el = $('#ejp'); if (el && !el.value) el.value = KL.jobPriceGet(p.name); }).catch(() => {});
   sheet('<h2>' + (p ? 'Edit product' : 'New product') + '</h2>' +
     '<div class="photo-edit"><img id="eimg" src="' + (p && photoOf(p.name) ? photoOf(p.name) : logoSrc()) + '" alt=""><div><label class="btn sm" for="ef">' + (p && photoOf(p.name) ? 'Change picture' : 'Add picture') + '</label><input id="ef" type="file" accept="image/*" data-in="photo" style="display:none">' + (p && photoOf(p.name) ? '<br><button class="btn sm danger" data-act="rmphoto" style="margin-top:6px">Remove picture</button>' : '') + '</div></div>' +
     '<label>Name</label><input id="en" value="' + esc(p ? p.name : '') + '" ' + (p ? 'readonly' : '') + ' autocomplete="off" placeholder="Example: Samsung A15 128GB"><label>Group (optional)</label><input id="ec" list="ecl" value="' + esc(p ? p.cat || '' : '') + '" autocomplete="off" placeholder="Example: Samsung"><datalist id="ecl">' + cats.map(x => '<option value="' + esc(x) + '">').join('') + '</datalist>' +
     '<div class="picker"><div><label>Selling price (GH₵)</label><input id="ep" type="number" inputmode="decimal" value="' + (p ? p.price : '') + '"></div><div><label>Cost price (GH₵)</label><input id="eco" type="number" inputmode="decimal" value="' + (p && p.cost ? p.cost : '') + '" placeholder="Only you see this"></div></div>' +
+    (S.session.role === 'admin' && KL.jobPriceGet ? '<label>Job price (GH₵) · used on estimates and pro formas</label><input id="ejp" type="number" inputmode="decimal" value="' + esc(p ? KL.jobPriceGet(p.name) : '') + '" placeholder="Leave empty to use the selling price">' : '') +
     '<details class="card" style="margin-top:10px"' + (p && (p.per > 1 || p.wp || p.low || p.sup) ? ' open' : '') + '><summary style="font-weight:700;cursor:pointer">Cartons, wholesale, stock warning, supplier</summary>' +
     '<label>Also sold by</label><select id="eun"><option value="">Pieces only</option>' + ['Carton', 'Pack', 'Dozen', 'Box', 'Roll', 'Bundle', 'Bag'].map(u => '<option' + (p && p.per > 1 && p.un === u ? ' selected' : '') + '>' + u + '</option>').join('') + '</select>' +
     '<div class="picker"><div><label>Pieces in one</label><input id="eper" type="number" inputmode="numeric" value="' + (p && p.per > 1 ? p.per : '') + '" placeholder="Example: 12"></div><div><label>Price for one (GH₵)</label><input id="epk" type="number" inputmode="decimal" value="' + (p && p.pk ? p.pk : '') + '" placeholder="Carton price"></div></div>' +
@@ -1255,6 +1258,7 @@ const ACT = {
     const un = $('#eun').value, per = un ? Math.round(+$('#eper').value || 0) : 0, pk = per > 1 ? +$('#epk').value || 0 : 0, wp = +$('#ewp').value || 0, sup = $('#esup').value.trim();
     if (un && !(per > 1)) { toast('Type how many pieces are in one ' + un.toLowerCase()); return; }
     if (un && !(pk > 0)) { toast('Type the price for one ' + un.toLowerCase()); return; }
+    const jpv = $('#ejp') ? $('#ejp').value.trim() : null;
     const low = (+$('#elow').value || 0) * ($('#elowu').value === 'pk' && per > 1 ? per : 1);
     const more = { un: per > 1 ? un : '', per: per > 1 ? per : 0, pk, wp, low, sup };
     // 1. show it straight away
@@ -1268,6 +1272,7 @@ const ACT = {
       const r = await api('admin', Object.assign({ op: 'saveProduct', name, price, cat, cost, active }, more, photo !== undefined ? { photo } : {}));
       if (!r.ok) { toast('Not saved: ' + errText(r.error)); await loadLists(); render(true); return; }
       S.lists = r.lists; kvSet('lists', r.lists).catch(() => {}); toast('Saved'); render(true);
+      if (jpv !== null && KL.jobPriceSet && String(jpv) !== String(KL.jobPriceGet(name) || '')) KL.jobPriceSet(name, +jpv || 0).catch(() => toast('The job price was not saved. Check your internet and try again.'));
       refreshCache().then(() => { if (photo !== undefined) loadPhotos(true); });
     } catch (e) { toast('Not saved - check your internet'); }
   },
