@@ -5,7 +5,7 @@
   const { S, ACT, ICON, api, esc, money, r2, sum, kk, $, today, toast, sheet, closeSheet, errText, cfg, bizName } = KL;
   const render = k => KL.fn('render')(k);
   const POWERED = 'Powered by EasySales · 020 320 7240';
-  const C = { ph: {}, list: null, flow: { Repair: ['Received', 'Checking', 'Waiting for parts', 'Fixing', 'Ready', 'Collected', 'Cannot fix'], Tailoring: ['Received', 'Cutting', 'Sewing', 'Fitting', 'Ready', 'Collected'] }, f: 'open', q: '', e: null, v: null };
+  const C = { ph: {}, sph: {}, designs: null, list: null, flow: { Repair: ['Received', 'Checking', 'Waiting for parts', 'Fixing', 'Ready', 'Collected', 'Cannot fix'], Tailoring: ['Received', 'Cutting', 'Sewing', 'Fitting', 'Ready', 'Collected'] }, f: 'open', q: '', e: null, v: null };
   Object.assign(KL.ERR, { set_price_first: 'Put the price first, then take the deposit.' });
   const on = () => KL.hasMod && KL.hasMod('cards');
   const kinds = () => { const k = cfg().cardKinds || 'Both'; return k === 'Repair' ? ['Repair'] : k === 'Tailoring' ? ['Tailoring'] : ['Repair', 'Tailoring']; };
@@ -61,7 +61,7 @@
   }
   function listHTML() {
     const K = kinds();
-    let h = '<div class="row" style="gap:8px;margin-top:6px">' + K.map(k => '<button class="btn primary grow" data-act="cfNew" data-k="' + k + '">+ ' + (k === 'Repair' ? 'New repair' : 'New sewing order') + '</button>').join('') + '</div>';
+    let h = '<div class="row" style="gap:8px;margin-top:6px">' + K.map(k => '<button class="btn primary grow" data-act="cfNew" data-k="' + k + '">+ ' + (k === 'Repair' ? 'New repair' : 'New sewing order') + '</button>').join('') + '</div>' + (K.indexOf('Tailoring') >= 0 ? '<button class="btn sm block" data-act="cgOpen" style="margin-top:6px">Sewing catalog · numbered designs</button>' : '');
     if (!C.list) return h + '<div class="empty">' + (navigator.onLine ? 'Loading…' : 'Needs internet.') + '</div>';
     const open = C.list.filter(c => ['Collected', 'Cannot fix'].indexOf(c.status) < 0), ready = C.list.filter(c => c.status === 'Ready');
     h += '<div class="stats" style="grid-template-columns:repeat(3,1fr)"><div class="stat"><span>In the shop</span><b>' + open.length + '</b></div><div class="stat"><span>Ready</span><b class="green">' + ready.length + '</b></div><div class="stat"><span>To collect</span><b style="font-size:15px" class="red">' + money(sum(C.list, c => Math.max(0, c.balance))) + '</b></div></div>';
@@ -75,12 +75,12 @@
   function ticketHTML(c, preview) {
     const s = cfg(), c1 = s.c1 || '#7A1F3D', d = c.data || {}, R = (a, b) => b ? '<tr><td style="padding:4px 6px;color:#5B6B78;width:38%;vertical-align:top">' + a + '</td><td style="padding:4px 6px">' + b + '</td></tr>' : '';
     const parts = d.parts || [], price = r2((+d.service || 0) + sum(parts, p => p.q * p.u)), paid = r2(c.paid || 0), bal = r2(price - paid);
-    const ph = d.photo || (c.no && C.ph[c.no]) || '';
+    const ph = d.photo || (c.no && C.ph[c.no]) || '', sph = d.sphoto || (c.no && C.sph[c.no]) || '';
     let h = '<div class="paper" style="position:relative;background:#fff;border:1px solid var(--line);border-radius:12px;padding:16px;font-size:12.5px;color:#1F2933;overflow:hidden">';
     if (preview) h += '<div style="position:absolute;top:10px;right:-36px;transform:rotate(35deg);background:#FFF0D2;color:#7A4B00;font-weight:800;font-size:11px;padding:3px 42px">PREVIEW</div>';
     h += '<div style="display:flex;gap:10px;align-items:center"><img src="' + KL.logoSrc() + '" alt="" style="width:48px;height:48px;object-fit:contain"><div style="flex:1"><b style="color:' + esc(c1) + '">' + esc(bizName()) + '</b><div style="font-size:11px;color:#5B6B78">' + esc([s.location, s.phone].filter(Boolean).join(' · ')) + '</div></div>' +
       '<div style="text-align:right"><b style="color:' + esc(c1) + '">' + (c.kind === 'Tailoring' ? 'SEWING ORDER' : 'REPAIR TICKET') + '</b><div style="font-size:20px;font-weight:800">' + esc(c.no || 'New') + '</div></div></div>' +
-      '<div style="height:3px;background:' + esc(c1) + ';margin:8px 0"></div>' + (ph ? '<div style="text-align:center;margin:0 0 8px"><img src="' + ph + '" alt="" style="max-width:100%;max-height:150px;border-radius:8px"></div>' : '') + '<table style="width:100%;border-collapse:collapse">' +
+      '<div style="height:3px;background:' + esc(c1) + ';margin:8px 0"></div>' + (ph || sph ? '<div style="display:flex;gap:10px;justify-content:center;margin:0 0 8px">' + (ph ? '<div style="text-align:center"><img src="' + ph + '" alt="" style="max-width:100%;max-height:130px;border-radius:8px"><div style="font-size:10px;color:#6b7280">Cloth</div></div>' : '') + (sph ? '<div style="text-align:center"><img src="' + sph + '" alt="" style="max-width:100%;max-height:130px;border-radius:8px"><div style="font-size:10px;color:#6b7280">Style wanted</div></div>' : '') + '</div>' : '') + '<table style="width:100%;border-collapse:collapse">' +
       R('Customer', '<b>' + esc(c.customer) + '</b>' + (c.phone ? ' · ' + esc(c.phone) : '')) + R('Received', esc(c.date || today())) + R(c.kind === 'Tailoring' ? 'Garment' : 'Item', '<b>' + esc(c.item) + '</b>' + (c.kind === 'Tailoring' && d.qty > 1 ? ' × ' + d.qty : '')) +
       (c.kind === 'Tailoring' ? R('Fabric', esc(d.fabric || '')) + R('Style', esc(d.style || '')) + R('Fitting', esc(d.fitting || '')) : R('IMEI / serial', esc(d.imei || '')) + R('Problem', esc(d.problem || '')) + R('Left with us', esc(d.accessories || '')) + R('Condition', esc(d.condition || ''))) +
       R('Ready by', '<b>' + esc(c.due || 'we will call you') + '</b>') + '</table>';
@@ -93,7 +93,7 @@
 
   /* ---------- new / edit ---------- */
   ACT.cfNew = d => { C.e = { kind: d.k, no: '', customer: '', phone: '', item: '', due: '', service: '', parts: [], cash: '', momo: '', imei: '', problem: '', accessories: '', condition: '', tech: '', garment: '', qty: 1, fabric: "Customer's own", style: '', fitting: '', note: '', meas: {} }; form(); };
-  ACT.cfEdit = () => { const v = C.v; C.e = Object.assign({ photo: C.ph[v.no] || '', kind: v.kind, no: v.no, customer: v.customer, phone: v.phone, item: v.item, due: v.due, cash: '', momo: '', parts: (v.data.parts || []).map(p => Object.assign({}, p)), meas: Object.assign({}, v.data.meas || {}) }, v.data, { service: v.data.service || '' }); form(); };
+  ACT.cfEdit = () => { const v = C.v; C.e = Object.assign({ photo: C.ph[v.no] || '', sphoto: C.sph[v.no] || '', kind: v.kind, no: v.no, customer: v.customer, phone: v.phone, item: v.item, due: v.due, cash: '', momo: '', parts: (v.data.parts || []).map(p => Object.assign({}, p)), meas: Object.assign({}, v.data.meas || {}) }, v.data, { service: v.data.service || '' }); form(); };
   const custs = () => KL.derived().customers.filter(c => kk(c.name) !== kk(KL.WALKIN));
   const products = () => ((S.lists && S.lists.products) || (S.cache && S.cache.products) || []);
   function form() {
@@ -115,7 +115,7 @@
     h += '<div class="picker"><div>' + inp('cfsv', tl ? 'Sewing price (GH₵)' : 'Service charge (GH₵)', e.service, tl ? '' : 'leave empty if not checked yet', 'number') + '</div><div>' + inp('cfdue', 'Ready by', e.due, '', 'date') + '</div></div>' +
       '<p style="text-align:right;font-weight:800;font-size:17px;margin:8px 0 0" id="cftot"></p>' +
       '<div class="picker"><div>' + inp('cfcash', e.no ? 'Pay now: cash' : 'Deposit: cash', e.cash, '0', 'number') + '</div><div>' + inp('cfmomo', e.no ? 'Pay now: MoMo' : 'Deposit: MoMo', e.momo, '0', 'number') + '</div></div>' +
-      inp('cfnote', 'Note (only for you)', e.note, '') + '<label>Photo of the ' + (tl ? 'cloth' : 'phone or laptop') + '</label>' + (e.photo ? '<img src="' + e.photo + '" alt="" style="width:100%;max-width:220px;border-radius:10px;display:block;margin:4px 0">' : '') + '<label class="btn sm block" style="text-align:center;margin-top:4px">' + (e.photo ? 'Retake photo' : 'Take photo') + '<input id="cfph" type="file" accept="image/*" capture="environment" style="display:none"></label><br><button class="btn primary block" data-act="cfPreview">Preview</button>';
+      inp('cfnote', 'Note (only for you)', e.note, '') + photoBlocks(e, tl) + '<br><button class="btn primary block" data-act="cfPreview">Preview</button>';
     sheet(h); total();
   }
   function read() {
@@ -150,18 +150,70 @@
       '<div class="row" style="margin-top:12px"><button class="btn grow" data-act="cfBack">Edit</button><button class="btn primary grow" data-act="cfSave">Confirm and save</button></div>');
   };
   ACT.cfBack = () => form();
-  async function thumb(file) {
-    const bmp = await createImageBitmap(file); let max = 300, q = 0.6, out = '';
+  function photoBlocks(e, tl) {
+    const img = src => src ? '<img src="' + src + '" alt="" style="width:100%;max-width:220px;border-radius:10px;display:block;margin:4px 0">' : '';
+    const pick = (id, txt, cap) => '<label class="btn sm block" style="text-align:center;margin-top:4px">' + txt + '<input id="' + id + '" type="file" accept="image/*"' + (cap ? ' capture="environment"' : '') + ' style="display:none"></label>';
+    let h = '<label>Photo of the ' + (tl ? 'cloth brought' : 'phone or laptop') + '</label>' + img(e.photo) + pick('cfph', e.photo ? 'Retake photo' : 'Take photo', true);
+    if (tl) h += '<label style="margin-top:12px">Style wanted</label>' + (e.design ? '<p class="small" style="margin:2px 0"><b>Catalog no. ' + esc(e.design.no) + '</b> · ' + esc(e.design.name) + '</p>' : '') + img(e.sphoto) + '<button class="btn sm block" data-act="cgPick" style="margin-top:4px">Choose from the catalog</button>' + pick('cfsph', e.sphoto ? 'Change the picture' : 'Add a picture the customer sent', false);
+    return h;
+  }
+  async function thumb(file, limit) {
+    const bmp = await createImageBitmap(file); let max = limit > 14000 ? 380 : 300, q = 0.6, out = '';
     for (let k = 0; k < 8; k++) {
       const sc = Math.min(1, max / Math.max(bmp.width, bmp.height)), cv = document.createElement('canvas'); cv.width = Math.max(1, Math.round(bmp.width * sc)); cv.height = Math.max(1, Math.round(bmp.height * sc));
-      cv.getContext('2d').drawImage(bmp, 0, 0, cv.width, cv.height); out = cv.toDataURL('image/jpeg', q); if (out.length <= 14000) break; max -= 30; q = Math.max(0.35, q - 0.05);
+      cv.getContext('2d').drawImage(bmp, 0, 0, cv.width, cv.height); out = cv.toDataURL('image/jpeg', q); if (out.length <= (limit || 14000)) break; max -= 30; q = Math.max(0.35, q - 0.05);
     }
     return out;
   }
   document.addEventListener('change', async ev => {
-    if (!ev.target || ev.target.id !== 'cfph' || !C.e) return; const f = ev.target.files && ev.target.files[0]; if (!f) return;
-    try { read(); C.e.photo = await thumb(f); C.e.photoNew = true; form(); } catch (e) { toast('Could not use that photo. Try again.'); }
+    const id = ev.target && ev.target.id, f = ev.target && ev.target.files && ev.target.files[0];
+    if (!f) return;
+    if ((id === 'cfph' || id === 'cfsph') && C.e) {
+      try { read(); const t = await thumb(f); if (id === 'cfph') { C.e.photo = t; C.e.photoNew = true; } else { C.e.sphoto = t; C.e.sphotoNew = true; C.e.design = null; } form(); } catch (x) { toast('Could not use that photo. Try again.'); }
+    } else if (id === 'cgph' && C.dg) {
+      try { const g = x => ($('#' + x) || {}).value; C.dg.name = g('cgn'); C.dg.price = g('cgp'); C.dg.photo = await thumb(f, 15000); designForm(C.dg); } catch (x) { toast('Could not use that photo. Try again.'); }
+    }
   });
+
+  /* ---------- SEWING CATALOG: numbered designs the customer can choose from ---------- */
+  async function loadDesigns() {
+    try { if (navigator.onLine) { const r = await api('designs', { op: 'list' }); if (r.ok) { C.designs = r.designs; KL.kvSet('designs', r.designs).catch(() => {}); return; } } } catch (e) { /* use the saved copy */ }
+    if (!C.designs) { try { C.designs = (await KL.kvGet('designs')) || []; } catch (e) { C.designs = []; } }
+  }
+  async function catalog(pick) {
+    C.pick = !!pick; sheet('<h2>' + (pick ? 'Choose a design' : 'Sewing catalog') + '</h2><p class="muted small">Loading…</p>');
+    await loadDesigns(); const ds = C.designs || [];
+    sheet('<h2>' + (pick ? 'Choose a design' : 'Sewing catalog') + '</h2>' + (pick ? '<p class="small muted" style="margin-top:0">Tap the design the customer likes.</p>' : '') + '<input id="cgq" placeholder="Search a number or a name" style="margin-bottom:8px">' +
+      '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;max-height:56vh;overflow:auto">' + (ds.length ? ds.map(d => '<button class="card cgrow" data-q="' + esc((d.no + ' ' + d.name).toLowerCase()) + '" data-act="' + (pick ? 'cgChoose' : 'cgView') + '" data-no="' + esc(d.no) + '" style="padding:6px;text-align:left;display:block"><div style="position:relative">' + (d.photo ? '<img src="' + d.photo + '" alt="" style="width:100%;aspect-ratio:1/1;object-fit:cover;border-radius:8px;display:block">' : '<div style="aspect-ratio:1/1;background:#EEF2F6;border-radius:8px"></div>') + '<span style="position:absolute;top:6px;left:6px;background:#0A6FB8;color:#fff;font-weight:800;border-radius:12px;padding:2px 9px;font-size:14px">' + esc(d.no) + '</span></div><div style="font-weight:700;font-size:13px;margin-top:4px">' + esc(d.name) + '</div>' + (d.price ? '<div class="small muted">from ' + money(d.price) + '</div>' : '') + '</button>').join('') : '<div class="empty" style="grid-column:1/3">No designs yet. Add the first one.</div>') + '</div>' +
+      '<button class="btn primary block" style="margin-top:8px" data-act="cgNew">+ Add a design</button>' + (pick ? '<button class="btn block" style="margin-top:6px" data-act="cgCancel">Cancel</button>' : '<button class="btn block" style="margin-top:6px" data-act="close">Close</button>'));
+  }
+  document.addEventListener('input', ev => { if (ev.target && ev.target.id === 'cgq') { const q = ev.target.value.trim().toLowerCase(); document.querySelectorAll('.cgrow').forEach(r => { r.style.display = !q || r.dataset.q.indexOf(q) >= 0 ? '' : 'none'; }); } });
+  function designForm(x) {
+    C.dg = x;
+    sheet('<h2>' + (x.no ? 'Edit design ' + esc(x.no) : 'New design') + '</h2>' + (x.photo ? '<img src="' + x.photo + '" alt="" style="width:100%;max-width:240px;border-radius:10px;display:block;margin:4px 0">' : '') +
+      '<label class="btn sm block" style="text-align:center;margin-top:4px">' + (x.photo ? 'Change the picture' : 'Add the picture') + '<input id="cgph" type="file" accept="image/*" style="display:none"></label>' +
+      '<label>Name</label><input id="cgn" value="' + esc(x.name) + '" placeholder="Example: Peplum dress, kaba and slit" autocomplete="off"><label>Price from (GH₵), optional</label><input id="cgp" type="number" inputmode="decimal" value="' + esc(x.price || '') + '"><p class="small muted">The number is given automatically.</p>' +
+      '<button class="btn primary block" data-act="cgSave">Save design</button><button class="btn block" style="margin-top:6px" data-act="cgBack">Cancel</button>');
+  }
+  ACT.cgOpen = () => catalog(false);
+  ACT.cgPick = () => { read(); catalog(true); };
+  ACT.cgCancel = () => form();
+  ACT.cgBack = () => catalog(C.pick);
+  ACT.cgChoose = d => { const x = (C.designs || []).find(y => y.no === d.no); if (!x || !C.e) return; C.e.design = { no: x.no, name: x.name }; C.e.sphoto = x.photo || ''; C.e.sphotoNew = !!x.photo; if (!C.e.style || /^Catalog no\./.test(C.e.style)) C.e.style = 'Catalog no. ' + x.no + ' · ' + x.name; form(); };
+  ACT.cgNew = () => designForm({ no: '', name: '', price: '', photo: '' });
+  ACT.cgView = d => {
+    const x = (C.designs || []).find(y => y.no === d.no); if (!x) return; C.dg = x;
+    sheet('<h2>Design ' + esc(x.no) + '</h2>' + (x.photo ? '<img src="' + x.photo + '" alt="" style="width:100%;border-radius:10px;display:block">' : '') + '<p style="font-weight:800;font-size:18px;margin:8px 0 0">' + esc(x.name) + '</p>' + (x.price ? '<p class="muted" style="margin:2px 0">From ' + money(x.price) + '</p>' : '') + (x.by ? '<p class="small muted">Added by ' + esc(x.by) + '</p>' : '') +
+      '<div class="row" style="gap:8px;margin-top:10px"><button class="btn grow" data-act="cgEdit">Edit</button>' + (S.session.role === 'admin' ? '<button class="btn danger grow" data-act="cgDel">Delete</button>' : '') + '</div><button class="btn block" style="margin-top:6px" data-act="cgBack">Back to the catalog</button>');
+  };
+  ACT.cgEdit = () => designForm(Object.assign({}, C.dg));
+  ACT.cgSave = async (d, btn) => {
+    const x = C.dg, g = id => ($('#' + id) || {}).value, name = (g('cgn') || '').trim(); if (!name) { toast('Type the name of the design'); return; }
+    btn.disabled = true; btn.textContent = 'Saving…';
+    try { const r = await api('designs', { op: 'save', no: x.no, name, price: +g('cgp') || 0, photo: x.photo || '' }); if (!r.ok) { toast(errText(r.error)); btn.disabled = false; btn.textContent = 'Save design'; return; } C.designs = r.designs; KL.kvSet('designs', r.designs).catch(() => {}); toast('Design saved'); catalog(C.pick); }
+    catch (e) { toast('Needs internet to save'); btn.disabled = false; btn.textContent = 'Save design'; }
+  };
+  ACT.cgDel = async (d, btn) => { if (!confirm('Delete design ' + C.dg.no + '?')) return; try { const r = await api('designs', { op: 'delete', no: C.dg.no }); if (!r.ok) { toast(errText(r.error)); return; } C.designs = r.designs; KL.kvSet('designs', r.designs).catch(() => {}); toast('Deleted'); catalog(false); } catch (e) { toast('Needs internet'); } };
   ACT.cfSave = async (d, btn) => {
     const e = C.e; btn.disabled = true; btn.textContent = 'Saving…';
     const body = { op: 'save', no: e.no, kind: e.kind, customer: e.customer, phone: e.phone, item: e.item, due: e.due, service: +e.service || 0, cash: +e.cash || 0, momo: +e.momo || 0, note: e.note };
@@ -169,7 +221,7 @@
     try {
       const r = await api('cards', body);
       if (!r.ok) { toast(errText(r.error)); btn.disabled = false; btn.textContent = 'Confirm and save'; return; }
-      if (e.photoNew && e.photo) { try { const pr = await api('cards', { op: 'photo', no: r.no, photo: e.photo }); if (pr.ok) { C.ph[r.no] = e.photo; KL.kvSet('cphotos', C.ph).catch(() => {}); } else toast('Saved, but the photo was not kept: ' + errText(pr.error)); } catch (x) { toast('Saved, but the photo did not upload. Check your internet and retake it.'); } }
+      for (const [flag, key, which] of [['photoNew', 'photo', ''], ['sphotoNew', 'sphoto', 'style']]) { if (e[flag] && e[key]) { try { const pr = await api('cards', { op: 'photo', no: r.no, which, photo: e[key] }); if (pr.ok) { (which ? C.sph : C.ph)[r.no] = e[key]; KL.kvSet('cphotos', { ph: C.ph, sph: C.sph }).catch(() => {}); } else toast('Saved, but the picture was not kept: ' + errText(pr.error)); } catch (x) { toast('Saved, but a picture did not upload. Check your internet and add it again.'); } } }
       toast((e.no ? 'Saved ' : 'Job card ') + r.no); C.e = null; await load(); view(r.no); KL.refreshCache && KL.refreshCache();
     } catch (x) { toast('Needs internet to save'); btn.disabled = false; btn.textContent = 'Confirm and save'; }
   };
@@ -178,8 +230,11 @@
   ACT.cfOpen = d => view(d.no);
   function view(no) {
     const c = (C.list || []).find(x => x.no === no); if (!c) return; C.v = c;
-    if (c.hasPhoto && !C.ph[c.no]) {
-      KL.kvGet('cphotos').then(m => { if (m && m[c.no] && !C.ph[c.no]) { C.ph[c.no] = m[c.no]; if (C.v && C.v.no === c.no) view(c.no); } else if (!C.ph[c.no] && navigator.onLine) api('cards', { op: 'photoGet', no: c.no }).then(r => { if (r.ok && r.photo) { C.ph[c.no] = r.photo; KL.kvSet('cphotos', C.ph).catch(() => {}); if (C.v && C.v.no === c.no) view(c.no); } }).catch(() => {}); }).catch(() => {});
+    if ((c.hasPhoto && !C.ph[c.no]) || (c.hasStyle && !C.sph[c.no])) {
+      KL.kvGet('cphotos').then(m => { if (m && m.ph && m.ph[c.no] && !C.ph[c.no]) C.ph[c.no] = m.ph[c.no]; if (m && m.sph && m.sph[c.no] && !C.sph[c.no]) C.sph[c.no] = m.sph[c.no]; }).catch(() => {}).then(() => {
+        if (((c.hasPhoto && !C.ph[c.no]) || (c.hasStyle && !C.sph[c.no])) && navigator.onLine) api('cards', { op: 'photoGet', no: c.no }).then(r => { if (r.ok) { if (r.photo) C.ph[c.no] = r.photo; if (r.sphoto) C.sph[c.no] = r.sphoto; KL.kvSet('cphotos', { ph: C.ph, sph: C.sph }).catch(() => {}); if (C.v && C.v.no === c.no) view(c.no); } }).catch(() => {});
+        else if (C.v && C.v.no === c.no && (C.ph[c.no] || C.sph[c.no])) view(c.no);
+      });
     }
     const flow = C.flow[c.kind] || C.flow.Repair, log = (c.data.log || []).slice().reverse();
     sheet('<h2>' + esc(c.no) + ' · ' + esc(c.customer) + ' ' + badge(c.status) + '</h2>' +
@@ -236,6 +291,7 @@
     try {
       const pp = host.querySelector('.paper'); pp.style.border = '0'; pp.style.borderRadius = '0'; pp.style.fontFamily = 'system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif';
       pp.querySelectorAll('.muted').forEach(x => { x.style.color = '#5B6B78'; });
+      try { const hc = await KL.h2c(pp, { scale: 2, backgroundColor: '#ffffff', logging: false, useCORS: true }); if (hc && hc.width > 50 && hc.height > 50) return await new Promise(r => hc.toBlob(r, 'image/png')); } catch (e) { /* use the next way */ }
       const H = Math.ceil(pp.scrollHeight) + 4, xml = new XMLSerializer().serializeToString(pp);
       const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + W + '" height="' + H + '"><foreignObject width="100%" height="100%">' + xml + '</foreignObject></svg>';
       const img = await new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg); });
@@ -244,7 +300,7 @@
       return await new Promise(r => cv.toBlob(r, 'image/png'));
     } finally { host.remove(); }
   }
-  const tkKey = c => [c.no, c.status, c.balance, c.paid, JSON.stringify(c.data || {}).length, C.ph[c.no] ? 1 : 0].join('|');
+  const tkKey = c => [c.no, c.status, c.balance, c.paid, JSON.stringify(c.data || {}).length, C.ph[c.no] ? 1 : 0, C.sph[c.no] ? 1 : 0].join('|');
   function ticketReady(c) {
     const k = tkKey(c); C.pic = C.pic || {};
     if (C.pic.key === k && C.pic.p) return C.pic.p;

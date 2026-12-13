@@ -492,6 +492,7 @@
     host.innerHTML = paperHTML(doc, false); document.body.appendChild(host);
     try {
       const pp = host.querySelector('.paper'); pp.style.border = '0'; pp.style.borderRadius = '0'; pp.style.fontFamily = 'system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif';
+      try { const hc = await KL.h2c(pp, { scale: 2, backgroundColor: '#ffffff', logging: false, useCORS: true }); if (hc && hc.width > 50 && hc.height > 50) return hc; } catch (e) { /* iPhones and others: this one is tried first; if it fails, use the next way */ }
       const H = Math.ceil(pp.scrollHeight) + 4, xml = new XMLSerializer().serializeToString(pp);
       const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + W + '" height="' + H + '"><foreignObject width="100%" height="100%">' + xml + '</foreignObject></svg>';
       const img = await new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg); });

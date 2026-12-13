@@ -804,6 +804,25 @@ function prText() {
   const msg = bizName() + ' - payment receipt\n' + p.date + '\nCustomer: ' + p.customer + (p.what ? '\nFor: ' + p.what : '') + '\n' + p.lines.filter(l => l[1]).map(l => l[0] + ': ' + l[1]).join('\n') + '\nThank you.';
   window.open(waLink(p.phone || '', msg), '_blank', 'noopener');
 }
+async function phoneCheck() {
+  sheet('<h2>Check this phone</h2><p class="muted small">Testing…</p>');
+  const rows = [], add = (name, good, note) => rows.push([name, good, note || '']);
+  add('Sends files straight to WhatsApp', canShareFiles(), canShareFiles() ? '' : 'It will save the file instead, then you attach it in WhatsApp.');
+  add('Opened in a real browser', !inAppBrowser(), inAppBrowser() ? 'You are inside WhatsApp or another app. Open the link in Chrome or Safari.' : '');
+  let cvOk = false; try { const c = document.createElement('canvas'); c.width = 40; c.height = 40; c.getContext('2d').fillRect(0, 0, 10, 10); cvOk = !!(await new Promise(r => c.toBlob(r, 'image/png'))); } catch (e) { /* no */ }
+  add('Draws pictures (receipts)', cvOk, cvOk ? '' : 'Receipt pictures will not work here.');
+  let pdfOk = false; try { const f = new File([pdfOneJpeg(new Uint8Array([255, 216, 255, 217]), 10, 10)], 'x.pdf', { type: 'application/pdf' }); pdfOk = f.size > 100; } catch (e) { /* no */ }
+  add('Makes PDF files', pdfOk && typeof createImageBitmap === 'function', pdfOk ? '' : 'PDF receipts will not work here.');
+  let h2cOk = false; try { const d = document.createElement('div'); d.style.cssText = 'position:absolute;left:-9999px;top:0;width:200px;padding:10px;background:#fff'; d.textContent = 'test'; document.body.appendChild(d); const c = await KL.h2c(d, { scale: 1, logging: false }); d.remove(); h2cOk = !!(c && c.width > 10); } catch (e) { /* no */ }
+  add('Draws estimates and tickets', h2cOk, h2cOk ? '' : 'Estimate PDFs may fail. Tell the owner.');
+  add('Keeps working with no internet', 'serviceWorker' in navigator, 'serviceWorker' in navigator ? '' : 'This browser cannot save the app for offline use.');
+  const standalone = (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone;
+  add('Installed on the home screen', !!standalone, standalone ? '' : 'Optional. Tap the browser menu, then Install app or Add to Home Screen.');
+  const txt = 'EasySales phone check\n' + rows.map(r => (r[1] ? 'OK  ' : 'NO  ') + r[0] + (r[2] ? ' - ' + r[2] : '')).join('\n') + '\n' + navigator.userAgent;
+  window._phoneCheckText = txt;
+  sheet('<h2>Check this phone</h2>' + rows.map(r => '<div style="padding:7px 0;border-bottom:1px solid var(--line)"><b style="color:' + (r[1] ? '#1E7B4F' : '#B3261E') + '">' + (r[1] ? '✓' : '✗') + '</b> ' + esc(r[0]) + (r[2] ? '<div class="small muted">' + esc(r[2]) + '</div>' : '') + '</div>').join('') +
+    '<p class="small muted" style="word-break:break-word">' + esc(navigator.userAgent) + '</p><button class="btn primary block" data-act="phoneCopy">Copy this result</button><button class="btn block" style="margin-top:6px" data-act="close">Close</button>');
+}
 function owingSheet() {
   const list = derived().customers.filter(c => c.balance != null && c.balance > 0.004).sort((a, b) => b.balance - a.balance);
   sheet('<h2>Customers who owe</h2>' + (list.length ? '<p class="muted" style="margin-top:0">Tap a name to collect. Total owed ' + money(sum(list, c => c.balance)) + '</p><div style="max-height:56vh;overflow:auto">' +
@@ -1167,7 +1186,7 @@ const ACT = {
   login: doLogin, logout,
   seturl: () => { localStorage.removeItem(LS('api')); S.apiUrl = ''; render(); },
   sync: () => syncNow(true),
-  menu: () => sheet('<h2>Menu</h2><div class="stats"><div class="stat wide"><span>Signed in as</span><b style="font-size:17px">' + esc(S.session.name) + '</b></div></div><br><button class="btn block" data-act="sync2">Send & refresh now</button><br><button class="btn danger block" data-act="logout2">Sign out</button><p class="small muted">EasySales version 3 · ' + S.queue.length + ' not sent</p>'),
+  menu: () => sheet('<h2>Menu</h2><div class="stats"><div class="stat wide"><span>Signed in as</span><b style="font-size:17px">' + esc(S.session.name) + '</b></div></div><br><button class="btn block" data-act="sync2">Send & refresh now</button><br><button class="btn block" data-act="phoneCheck">Check this phone</button><br><button class="btn danger block" data-act="logout2">Sign out</button><p class="small muted">EasySales version 3 · ' + S.queue.length + ' not sent</p>'),
   sync2: () => { closeSheet(); syncNow(true); }, logout2: () => { closeSheet(); logout(); },
      sheetBack: () => { const prev = _sheetStack.pop(); if (prev) sheet(prev.html, true); },
   tab: d => { if (d.t !== S.tab) { S.tabHist = S.tabHist || []; S.tabHist.push(S.tab); if (S.tabHist.length > 20) S.tabHist.shift(); setTimeout(() => history.pushState({ es: 'tab' }, ''), 90); } S.tab = d.t; closeSheet(); render(); window.scrollTo(0, 0); if (d.t === 'dash' || d.t === 'cash') { if (navigator.onLine) fetchReport(); } if (d.t === 'setup' && navigator.onLine) loadLists(); if (d.t === 'history') loadHistory(); },
@@ -1210,6 +1229,8 @@ const ACT = {
   pcat: d => { S.pcat = d.c; render(true); },
   shareimg: () => { if (_receipt) shareReceipt(_receipt); },
   owing: () => owingSheet(),
+  phoneCheck: () => phoneCheck(),
+  phoneCopy: () => { try { navigator.clipboard.writeText(window._phoneCheckText || ''); toast('Copied. Send it to the owner.'); } catch (e) { toast('Could not copy. Take a screenshot instead.'); } },
   prImg: (d, btn) => prShare('img', btn),
   prPdf: (d, btn) => prShare('pdf', btn),
   prText: () => prText(),
@@ -1328,7 +1349,8 @@ document.addEventListener('keydown', e => { if (e.key === 'Enter' && $('#lkey') 
 
 window.KL = {
   paintSave: () => paintStatus(), pcsLeft, stockTag, fmtPcs, lineName, prodOf,
-  S, ACT, ERR, ICON, LS, api, uid, waLink, payReceipt: p => payRcptSheet(p), word, bizName, cfg, logoSrc, receiptImage, kvGet, kvSet, shrinkImage, loadPhotos, esc, money, r2, sum, kk, $, today, nowTime, toast, sheet, closeSheet, putOne, delOne, derived, fetchReport, refreshCache, syncSoon, errText, WALKIN,
+  S, ACT, ERR, ICON, LS, api, uid, waLink, payReceipt: p => payRcptSheet(p),
+  h2c: async (el, o) => { if (!window.html2canvas) await new Promise((res, rej) => { const sc = document.createElement('script'); sc.src = 'html2canvas.min.js'; sc.onload = res; sc.onerror = rej; document.head.appendChild(sc); }); return window.html2canvas(el, o); }, word, bizName, cfg, logoSrc, receiptImage, kvGet, kvSet, shrinkImage, loadPhotos, esc, money, r2, sum, kk, $, today, nowTime, toast, sheet, closeSheet, putOne, delOne, derived, fetchReport, refreshCache, syncSoon, errText, WALKIN,
   fn: n => ({ render, tabsFor, historyHTML, receiptSheet, cashHTML }[n]),
   setFn: (n, f) => { if (n === 'render') render = f; else if (n === 'tabsFor') tabsFor = f; else if (n === 'historyHTML') historyHTML = f; else if (n === 'receiptSheet') receiptSheet = f; else if (n === 'cashHTML') cashHTML = f; }
 };
