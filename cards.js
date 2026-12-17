@@ -312,15 +312,7 @@
     const lab = btn ? btn.textContent : ''; if (btn) { btn.disabled = true; btn.textContent = 'Preparing picture…'; }
     try {
       const blob = await ticketReady(c), file = new File([blob], (c.kind === 'Tailoring' ? 'sewing-order-' : 'repair-ticket-') + c.no + '.png', { type: 'image/png' });
-      if (navigator.canShare && navigator.canShare({ files: [file] })) {
-        try { await navigator.share({ files: [file] }); }
-        catch (e) { if (e && e.name === 'AbortError') return; if (e && e.name === 'NotAllowedError') { toast('Ticket picture is ready. Tap the button again to send it.'); return; } throw e; }
-      } else {
-        const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = file.name; document.body.appendChild(a); a.click(); a.remove();
-        toast('Ticket picture saved. Attach it in WhatsApp.');
-        let n = String(c.phone || '').replace(/[^\d]/g, ''); if (n.startsWith('0')) n = '233' + n.slice(1);
-        if (n) setTimeout(() => window.open('https://wa.me/' + n, '_blank', 'noopener'), 900);
-      }
+      await KL.sendFile(file, { title: bizName() + ' ' + c.no, phone: c.phone, text: bizName() + ' - ' + (c.kind === 'Tailoring' ? 'sewing order ' : 'repair ') + c.no });
     } catch (e) { toast('Could not make the picture on this phone'); }
     finally { if (btn) { btn.disabled = false; btn.textContent = lab; } }
   };

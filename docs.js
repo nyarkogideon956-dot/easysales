@@ -81,6 +81,12 @@
     return h;
   }
   ACT.dType = d => { D.type = d.k; render(true); };
+  const fillCust = ev => {
+    if (!D.edit || !ev.target || ev.target.id !== 'dc') return;
+    const c = (KL.derived ? KL.derived().customers : []).find(x => kk(x.name) === kk(ev.target.value)); if (!c) return;
+    const p = $('#dp'), l = $('#dl'); if (p && !p.value && c.phone) p.value = c.phone; if (l && !l.value && c.location) l.value = c.location;
+  };
+  document.addEventListener('change', fillCust); document.addEventListener('input', fillCust);
   document.addEventListener('input', ev => { if (ev.target.id !== 'dsq') return; D.q = ev.target.value; const q = D.q.trim().toLowerCase(); document.querySelectorAll('.dsrow').forEach(r => { r.style.display = !q || r.dataset.q.indexOf(q) >= 0 ? '' : 'none'; }); });
 
   /* ---------- money: materials + transport + labour - discount, then VAT, NHIL, GETFund on the same base ---------- */
@@ -526,15 +532,7 @@
     const lab = btn ? btn.textContent : ''; if (btn) { btn.disabled = true; btn.textContent = 'Preparing PDF…'; }
     try {
       const file = await pdfReady(v);
-      if (navigator.canShare && navigator.canShare({ files: [file] })) {
-        try { await navigator.share({ files: [file], title: bizName() + ' ' + (T[v.type] || '') + ' ' + v.no }); }
-        catch (e) { if (e && e.name === 'AbortError') return; if (e && e.name === 'NotAllowedError') { toast('PDF is ready. Tap the button again to send it.'); return; } throw e; }
-      } else {
-        const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; document.body.appendChild(a); a.click(); a.remove();
-        toast('PDF downloaded. Attach it in WhatsApp.');
-        let n = String(v.phone || '').replace(/[^\d]/g, ''); if (n.startsWith('0')) n = '233' + n.slice(1);
-        if (n) setTimeout(() => window.open('https://wa.me/' + n + '?text=' + encodeURIComponent(bizName() + ' - ' + (T[v.type] || '') + ' ' + v.no), '_blank', 'noopener'), 900);
-      }
+      await KL.sendFile(file, { title: bizName() + ' ' + (T[v.type] || '') + ' ' + v.no, phone: v.phone, text: bizName() + ' - ' + (T[v.type] || '') + ' ' + v.no });
     } catch (e) { toast('Could not make the PDF on this device. Use Print / PDF.'); }
     finally { if (btn) { btn.disabled = false; btn.textContent = lab; } }
   };
@@ -569,7 +567,8 @@
   async function getRules() {
     if (D.rules) return D.rules;
     try { D.rules = await KL.kvGet('rules'); } catch (e) { /* ignore */ }
-    try { const r = await api('docs', { op: 'rules' }); if (r.ok) { D.rules = r.rules; D.ruleHead = r.head; KL.kvSet('rules', r.rules).catch(() => {}); } } catch (e) { /* offline: use saved */ }
+    try { D.dsg = await KL.kvGet('dsgrules'); } catch (e) { /* ignore */ }
+    try { const r = await api('docs', { op: 'rules' }); if (r.ok) { D.rules = r.rules; D.ruleHead = r.head; if (r.design) { D.dsg = r.design; KL.kvSet('dsgrules', r.design).catch(() => {}); } KL.kvSet('rules', r.rules).catch(() => {}); } } catch (e) { /* offline: use saved */ }
     return D.rules;
   }
   KL.docs = { state: D, load: loadDocs, status: status, open: no => { const d = findDoc(no); if (d) viewSheet(d); } };
@@ -603,12 +602,15 @@
     return { L, W, area: Math.max(0, area), walls: Math.max(0, walls), fill };
   }
   const frameOf = (r, f) => (r.fr || f) === 'wood' ? 'wood' : 'metal';
+  const DSG = { dsg_board_x: 1.5, dsg_angle_x: 4, dsg_omega_extra: 6, dsg_perf_len: 3, dsg_perf_item: 'Perforated corner' };
+  const dsgN = k => { const v = (D.dsg && D.dsg[k] !== undefined && D.dsg[k] !== '') ? D.dsg[k] : DSG[k]; return +v; };
   function calc(rooms, R, wastePb, wasteAc, lab, frame) {
+    R = Object.assign({}, DSG, R, D.dsg || {});
     const n = k => +R[k] || 0, nn = (k, d) => (R[k] === undefined || R[k] === '' ? d : +R[k]);
     const ceil = x => Math.ceil(r2(x) - 1e-9), out = [];
     const wP = (wastePb === undefined ? n('pb_waste') : +wastePb) / 100, wA = (wasteAc === undefined ? n('ac_waste') : +wasteAc) / 100, wM = n('metal_waste') / 100;
     const sheetA = n('pb_board_m2') || 2.88, sides = Math.max(1, Math.min(2, Math.round(n('pt_sides')) || 2));
-    const t = { pb: 0, wood: 0, ac: 0, pop: 0, popCorn: 0, pbMain: 0, pbOmega: 0, pbAngle: 0, pbHang: 0, acMain: 0, acAngle: 0, acHang: 0, angleWalls: 0, corn: 0, paint: 0, paintC: 0, paintW: 0, ptArea: 0, ptBoard: 0, ptStuds: 0, ptTrack: 0, ptIns: 0 };
+    const t = { pb: 0, wood: 0, ac: 0, pop: 0, popCorn: 0, pbMain: 0, pbOmega: 0, pbAngle: 0, pbHang: 0, acMain: 0, acAngle: 0, acHang: 0, angleWalls: 0, corn: 0, paint: 0, paintC: 0, paintW: 0, ptArea: 0, ptBoard: 0, ptStuds: 0, ptTrack: 0, ptIns: 0, pbX: 0, omegaX: 0, perf: 0 };
     (rooms || []).forEach(r => {
       const ty = r.t || 'PB';
       if (ty === 'PT') {
@@ -623,11 +625,13 @@
       { const pa = paintOf(r, R); t.paint += pa.ceil + pa.wall; t.paintC += pa.ceil; t.paintW += pa.wall; }
       if (ty === 'PNT') return;   // painting only: no ceiling materials
       if (ty === 'POP') { t.pop += g.area; if (r.c) t.popCorn += g.walls; return; }
+      const dz = ty === 'PB' && !!r.dz, ax = dz ? (n('dsg_angle_x') || 4) : 1;
+      if (dz) { t.pbX += g.area * ((n('dsg_board_x') || 1.5) - 1); t.perf += Math.ceil(g.walls / (n('dsg_perf_len') || 3) - 1e-9); t.omegaX += (r.dox !== undefined && r.dox !== '' && r.dox !== null) ? Math.max(0, +r.dox || 0) : n('dsg_omega_extra'); }
       if (ty === 'PB' && frameOf(r, frame) === 'wood') { t.pb += g.area; t.wood += g.area; }
       else if (ty === 'PB') {
         const lines = Math.max(1, Math.ceil(g.W / (n('pb_main_space') || 1.2)));
         t.pb += g.area; t.pbMain += lines * g.L * g.fill; t.pbOmega += g.area / (n('pb_omega_space') || 0.6);
-        t.pbAngle += Math.ceil(g.walls / (n('pb_angle_len') || 3) - 1e-9); t.pbHang += Math.ceil(lines * (Math.ceil(g.L / (n('pb_hanger_space') || 1.2)) + 1) * g.fill); t.angleWalls += g.walls;
+        t.pbAngle += Math.ceil(g.walls * ax / (n('pb_angle_len') || 3) - 1e-9); t.pbHang += Math.ceil(lines * (Math.ceil(g.L / (n('pb_hanger_space') || 1.2)) + 1) * g.fill); t.angleWalls += g.walls * ax;
       } else {
         const lines = Math.max(1, Math.ceil(g.W / (n('ac_main_space') || 1.2)));
         t.ac += g.area; t.acMain += lines * g.L * g.fill; t.acAngle += Math.ceil(g.walls / (n('ac_angle_len') || 3) - 1e-9);
@@ -637,10 +641,10 @@
     });
     const add = (item, q, un) => { q = ceil(q); if (q > 0) out.push({ p: String(R[item] || item), q, un: un || 'pcs' }); };
     let sheets = 0;
-    if (t.pb) { const q = ceil(t.pb / sheetA * (1 + wP)); sheets += q; add('pb_board_item', q); }
+    if (t.pb) { const q = ceil((t.pb + t.pbX) / sheetA * (1 + wP)); sheets += q; add('pb_board_item', q); }
     if (t.ptBoard) { const q = ceil(t.ptBoard / sheetA * (1 + wP)); sheets += q; add('pt_sheet_item', q); }
     if (t.ptArea) { add('pt_stud_item', t.ptStuds * (1 + wM)); add('pt_track_item', t.ptTrack * (1 + wM) / (n('pt_track_len') || 3)); if (t.ptIns) add('pt_ins_item', t.ptIns / (n('pt_ins_cover') || 9.5), 'rolls'); }
-    const boardArea = t.pb + t.ptBoard;
+    const boardArea = t.pb + t.pbX + t.ptBoard;
     if (boardArea) {
       if (n('pb_screws_per_sheet') && n('pb_screws_per_box')) add('pb_screw_item', sheets * n('pb_screws_per_sheet') / n('pb_screws_per_box'), 'boxes');
       if (n('pb_tape_per_m2') && n('pb_tape_roll')) add('pb_tape_item', boardArea * n('pb_tape_per_m2') / n('pb_tape_roll'), 'rolls');
@@ -651,10 +655,11 @@
     if (tap > 0 && n('pb_tap_per_box') > 0) add('pb_tap_item', tap / n('pb_tap_per_box'), 'boxes');
     if (pbMetal > 0.001) {
       add('pb_main_item', t.pbMain * (1 + wM) / (n('pb_main_len') || 3));
-      add('pb_omega_item', t.pbOmega * (1 + wM) / (n('pb_omega_len') || 3));
+      add('pb_omega_item', t.pbOmega * (1 + wM) / (n('pb_omega_len') || 3) + t.omegaX);
       add('pb_angle_item', t.pbAngle);
       if (pbHang) add('pb_hanger_item', t.pbHang);
     }
+    if (t.perf) add('dsg_perf_item', t.perf);
     if (t.ac) {
       const cell = (n('ac_main_space') || 1.2) * Math.sqrt(n('ac_tile_m2') || 0.36);
       add('ac_tile_item', t.ac / (n('ac_tile_m2') || 0.36) * (1 + wA));
@@ -705,9 +710,9 @@
     D.est.wp = $('#ewp').value; D.est.wa = $('#ewa').value; D.est.trans = $('#etr').value;
     document.querySelectorAll('[data-el]').forEach(el => { D.est.lab[el.dataset.el] = el.value; });
     document.querySelectorAll('[data-el2=noPrimer]').forEach(el => { D.est.lab.noPrimer = !el.checked; });
-    document.querySelectorAll('[data-er]').forEach(el => { const r = D.est.rooms[+el.dataset.n]; if (!r) return; const k = el.dataset.er; r[k] = (k === 'c' || k === 'ins') ? el.checked : el.value; if (k === 'pm') delete r.p; });
+    document.querySelectorAll('[data-er]').forEach(el => { const r = D.est.rooms[+el.dataset.n]; if (!r) return; const k = el.dataset.er; r[k] = (k === 'c' || k === 'ins' || k === 'dz') ? el.checked : el.value; if (k === 'pm') delete r.p; });
   }
-  document.addEventListener('change', ev => { const t = ev.target; if (D.est && t.dataset && (t.dataset.er === 't' || t.dataset.er === 's' || t.dataset.er === 'pm' || t.dataset.el === 'paintBy' || t.dataset.el2 === 'noPrimer')) { readEst(); estSheet(); } });
+  document.addEventListener('change', ev => { const t = ev.target; if (D.est && t.dataset && (t.dataset.er === 't' || t.dataset.er === 's' || t.dataset.er === 'dz' || t.dataset.er === 'pm' || t.dataset.el === 'paintBy' || t.dataset.el2 === 'noPrimer')) { readEst(); estSheet(); } });
   function roomHTML(r, n) {
     const f = (k, lab, ph) => '<div class="grow"><label style="margin:0">' + lab + '</label><input data-er="' + k + '" data-n="' + n + '" type="number" inputmode="decimal" value="' + esc(r[k] == null ? '' : r[k]) + '"' + (ph ? ' placeholder="' + ph + '"' : '') + '></div>';
     const pt = r.t === 'PT';
@@ -719,6 +724,7 @@
     else h += '<div class="row" style="margin-top:6px">' + f('l', 'Length (m)') + f('w', 'Width (m)') + '</div>' + (r.s === 'L' ? '<p class="small muted" style="margin:6px 0 0">Cut-out corner (the part that is not ceiling):</p><div class="row">' + f('cl', 'Cut length') + f('cw', 'Cut width') + '</div>' : '');
     if ((r.t || 'PB') === 'PB') { const f = frameOf(r, D.est.frame); h += '<div class="chips" style="margin-top:6px"><button class="chip ' + (f === 'metal' ? 'on' : '') + '" data-act="eRoomFrame" data-n="' + n + '" data-v="metal">Metal</button><button class="chip ' + (f === 'wood' ? 'on' : '') + '" data-act="eRoomFrame" data-n="' + n + '" data-v="wood">Wood noggings</button></div>'; }
     if (!pt && r.t !== 'PNT') h += '<label style="margin:6px 0 0;display:flex;align-items:center;gap:6px"><input data-er="c" data-n="' + n + '" type="checkbox" style="width:auto;min-height:0"' + (r.c ? ' checked' : '') + '> Cornice</label>';
+    if (!pt && (r.t || 'PB') === 'PB') h += '<label style="margin:6px 0 0;display:flex;align-items:center;gap:6px"><input data-er="dz" data-n="' + n + '" type="checkbox" style="width:auto;min-height:0"' + (r.dz ? ' checked' : '') + '> Design ceiling (extra boards, wall angle, perforated corners)</label>' + (r.dz ? '<div class="row" style="margin-top:6px">' + f('dox', 'Extra omega (pieces)', String(dsgN('dsg_omega_extra'))) + '</div>' : '');
     if (!pt) { const m = pmOf(r); h += '<div class="row" style="margin-top:6px;gap:8px"><select data-er="pm" data-n="' + n + '" class="grow">' + Object.keys(PM).map(k => '<option value="' + k + '"' + (m === k ? ' selected' : '') + '>' + PM[k] + '</option>').join('') + '</select></div>' +
       (m.indexOf('W') >= 0 ? '<div class="row" style="margin-top:6px">' + f('wh', 'Wall height (m)', String(D.rules.paint_wall_h || 3)) + f('dr', 'Doors') + f('wn', 'Windows') + '</div>' : ''); }
     const pa = paintOf(r, D.rules);
@@ -801,7 +807,7 @@
     });
     e.items.sort((a, b) => (a.l ? 1 : 0) - (b.l ? 1 : 0));
     if (D.est.trans !== '') e.trans = D.est.trans;
-    e.rooms = D.est.rooms.map(r => { const o = { n: r.n, t: r.t || 'PB', s: r.s || 'R', c: !!r.c }; { const m = pmOf(r); if (m && r.t !== 'PT') { o.pm = m; ['wh', 'dr', 'wn'].forEach(k => { if (+r[k]) o[k] = +r[k]; }); } } if ((r.t || 'PB') === 'PB' && frameOf(r, D.est.frame) === 'wood') o.fr = 'wood'; ['l', 'w', 'cl', 'cw', 'a', 'h', 'd'].forEach(k => { if (+r[k]) o[k] = +r[k]; }); if (r.ins) o.ins = true; o.m2 = r2(r.t === 'PT' ? wallOf(r, D.rules) : areaOf(r)); o.size = sizeText(r, D.rules); return o; });
+    e.rooms = D.est.rooms.map(r => { const o = { n: r.n, t: r.t || 'PB', s: r.s || 'R', c: !!r.c }; { const m = pmOf(r); if (m && r.t !== 'PT') { o.pm = m; ['wh', 'dr', 'wn'].forEach(k => { if (+r[k]) o[k] = +r[k]; }); } } if ((r.t || 'PB') === 'PB' && frameOf(r, D.est.frame) === 'wood') o.fr = 'wood'; ['l', 'w', 'cl', 'cw', 'a', 'h', 'd'].forEach(k => { if (+r[k]) o[k] = +r[k]; }); if (r.ins) o.ins = true; if (r.dz && (r.t || 'PB') === 'PB') { o.dz = true; if (r.dox !== undefined && r.dox !== '' && r.dox !== null) o.dox = +r.dox; } o.m2 = r2(r.t === 'PT' ? wallOf(r, D.rules) : areaOf(r)); o.size = sizeText(r, D.rules); return o; });
     if (!e.title && e.rooms.length && e.rooms.every(r => r.t === 'PNT')) e.title = 'Painting · ' + e.rooms.length + ' room' + (e.rooms.length > 1 ? 's' : '');
     if (!e.title) { const rc = e.rooms.filter(r => r.t !== 'PT' && r.t !== 'PNT').length; const sa = cfg().showRooms === 'Yes'; e.title = rc ? rc + ' room' + (rc > 1 ? 's' : '') + ' ceiling' + (sa ? ' · ' + res.area + ' m²' : '') : 'Partition walls' + (sa ? ' · ' + res.areaPt + ' m²' : ''); }
     if (res.areaPaint > 0) { const pl = scopeList().find(s => /paint/i.test(s)); if (pl) { const sc = e.scope || { inc: e.no ? [] : scopeList().slice(0, 2), exc: [] }; if (!sc.inc.some(x => kk(x) === kk(pl))) sc.inc.push(pl); sc.exc = scopeList().filter(s => !sc.inc.some(x => kk(x) === kk(s))); e.scope = sc; } }
@@ -812,13 +818,21 @@
   ACT.dRules = async () => {
     D.rules = null; const R = await getRules(); if (!R || !D.ruleHead) { toast('Needs internet'); return; }
     sheet('<h2>Estimator rules</h2><p class="small muted" style="margin-top:0">Product names must match your products list so prices fill in.</p>' +
+      '<h3 style="margin:10px 0 2px">Design ceilings</h3><p class="small muted" style="margin-top:0">Used for a room ticked as a design ceiling.</p>' +
+      '<label>Boards: times the flat amount</label><input data-dsg="dsg_board_x" type="number" inputmode="decimal" value="' + esc(dsgN('dsg_board_x')) + '"><div class="small muted">1.5 means half more boards (10 becomes 15)</div>' +
+      '<label>Wall angle: times the perimeter</label><input data-dsg="dsg_angle_x" type="number" inputmode="decimal" value="' + esc(dsgN('dsg_angle_x')) + '">' +
+      '<label>Extra omega per design room (pieces)</label><input data-dsg="dsg_omega_extra" type="number" inputmode="decimal" value="' + esc(dsgN('dsg_omega_extra')) + '"><div class="small muted">You can change it on each room</div>' +
+      '<label>Perforated corner: length of one piece (m)</label><input data-dsg="dsg_perf_len" type="number" inputmode="decimal" value="' + esc(dsgN('dsg_perf_len')) + '">' +
+      '<label>Perforated corner: product name</label><input data-dsg="dsg_perf_item" value="' + esc((D.dsg && D.dsg.dsg_perf_item) || DSG.dsg_perf_item) + '"><div class="small muted">Must match the name in your products list</div>' +
+      '<h3 style="margin:14px 0 2px">Other rules</h3>' +
       D.ruleHead.map(h => '<label>' + esc(h.label) + '</label><input data-rule="' + esc(h.key) + '" value="' + esc(R[h.key]) + '">' + (h.note ? '<div class="small muted">' + esc(h.note) + '</div>' : '')).join('') +
       '<br><button class="btn primary block" data-act="dRulesSave">Save rules</button>');
   };
   ACT.dRulesSave = async (d, btn) => {
     const values = {}; document.querySelectorAll('[data-rule]').forEach(el => { values[el.dataset.rule] = el.value; });
     btn.disabled = true; btn.textContent = 'Saving…';
-    try { const r = await api('docs', { op: 'rulesSet', values }); if (!r.ok) { toast(errText(r.error)); btn.disabled = false; return; } D.rules = r.rules; KL.kvSet('rules', r.rules).catch(() => {}); toast('Rules saved'); closeSheet(); } catch (e) { toast('Needs internet'); btn.disabled = false; }
+    const dv = {}; document.querySelectorAll('[data-dsg]').forEach(el => { dv[el.dataset.dsg] = el.value; });
+    try { const r = await api('docs', { op: 'rulesSet', values }); if (!r.ok) { toast(errText(r.error)); btn.disabled = false; return; } try { const q = await api('docs', { op: 'dsgSet', values: dv }); if (q.ok) { D.dsg = q.design; KL.kvSet('dsgrules', q.design).catch(() => {}); } } catch (e2) { /* the design numbers are saved next time */ } D.rules = r.rules; KL.kvSet('rules', r.rules).catch(() => {}); toast('Rules saved'); closeSheet(); } catch (e) { toast('Needs internet'); btn.disabled = false; }
   };
   /* ---------- Job prices: the price you quote on estimates and pro formas (shop price stays for sales) ---------- */
   KL.jobPriceGet = name => { const k = Object.keys(D.jp || {}).find(x => kk(x) === kk(name)); return k ? D.jp[k] : ''; };

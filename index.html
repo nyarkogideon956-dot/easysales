@@ -788,14 +788,7 @@ async function prShare(kind, btn) {
   const p = _pr; if (!p) return; const lab = btn ? btn.textContent : ''; if (btn) { btn.disabled = true; btn.textContent = 'Preparing…'; }
   try {
     const file = kind === 'pdf' ? await prPdfFile(p) : new File([await prBlob(p)], 'Payment-receipt-' + prSlug(p) + '-' + p.date + '.png', { type: 'image/png' });
-    if (navigator.canShare && navigator.canShare({ files: [file] })) {
-      try { await navigator.share({ files: [file], title: 'Payment receipt' }); }
-      catch (e) { if (e && e.name === 'AbortError') return; if (e && e.name === 'NotAllowedError') { toast('Receipt is ready. Tap the button again to send it.'); return; } throw e; }
-    } else {
-      const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; document.body.appendChild(a); a.click(); a.remove();
-      toast('Saved. Now attach it in WhatsApp.');
-      if (p.phone) setTimeout(() => window.open(waLink(p.phone, ''), '_blank', 'noopener'), 900);
-    }
+    await sendFile(file, { title: 'Payment receipt', phone: p.phone, text: bizName() + ' - payment receipt' });
   } catch (e) { toast('Could not make the receipt on this phone'); }
   finally { if (btn) { btn.disabled = false; btn.textContent = lab; } }
 }
@@ -822,6 +815,67 @@ async function phoneCheck() {
   window._phoneCheckText = txt;
   sheet('<h2>Check this phone</h2>' + rows.map(r => '<div style="padding:7px 0;border-bottom:1px solid var(--line)"><b style="color:' + (r[1] ? '#1E7B4F' : '#B3261E') + '">' + (r[1] ? '✓' : '✗') + '</b> ' + esc(r[0]) + (r[2] ? '<div class="small muted">' + esc(r[2]) + '</div>' : '') + '</div>').join('') +
     '<p class="small muted" style="word-break:break-word">' + esc(navigator.userAgent) + '</p><button class="btn primary block" data-act="phoneCopy">Copy this result</button><button class="btn block" style="margin-top:6px" data-act="close">Close</button>');
+}
+const fileToB64 = f => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] || ''); r.onerror = rej; r.readAsDataURL(f); });
+async function sendFile(file, o) {
+  o = o || {};
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: o.title || '' }); return 'shared'; }
+    catch (e) { if (e && e.name === 'AbortError') return 'cancelled'; if (e && e.name === 'NotAllowedError') { toast('Ready. Tap the button again to send it.'); return 'again'; } }
+  }
+  if (navigator.onLine) {
+    try { toast('Making a link to send…'); const r = await api('files', { op: 'put', name: file.name, mime: file.type, data: await fileToB64(file) }); if (r.ok && r.url) { window.open(waLink(o.phone || '', (o.text || 'Here is your document') + '\n' + r.url), '_blank', 'noopener'); return 'link'; } } catch (e) { /* save it instead */ }
+  }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; document.body.appendChild(a); a.click(); a.remove();
+  toast('Saved. Now attach it in WhatsApp.'); if (o.phone) setTimeout(() => window.open(waLink(o.phone, ''), '_blank', 'noopener'), 900);
+  return 'saved';
+}
+/* ---------------- MONTH SUMMARY (owner) ---------------- */
+let _ms = null;
+const monthName = m => { const p = String(m).split('-'); return ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'][(+p[1] || 1) - 1] + ' ' + p[0]; };
+function msPaper(r) {
+  const row = (a, b, st) => '<div style="display:flex;justify-content:space-between;gap:10px;padding:3px 0;' + (st || '') + '"><span>' + esc(a) + '</span><span style="font-weight:600;white-space:nowrap">' + b + '</span></div>';
+  const head = t => '<div style="margin:14px 0 4px;font-size:12px;font-weight:800;letter-spacing:.5px;color:' + esc(cfg().c1 || '#0A6FB8') + '">' + t + '</div>';
+  const c1 = esc(cfg().c1 || '#0A6FB8'); let h = '<div style="background:#fff;color:#1F2933;padding:16px;font-size:13px;line-height:1.45;font-family:system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif"><div style="display:flex;justify-content:space-between;align-items:flex-end;border-bottom:3px solid ' + c1 + ';padding-bottom:8px"><b style="font-size:16px;color:' + c1 + '">' + esc(bizName()) + '</b><span style="font-weight:700">' + esc(monthName(r.month)) + '</span></div>';
+  h += head('MONEY IN') + row('Received in the month', '<b style="font-size:15px">' + money(r.received.total) + '</b>') + row('In cash', money(r.received.cash), 'color:#5B6B78') + row('By MoMo', money(r.received.momo), 'color:#5B6B78') + r.received.kinds.map(k => row(k.name, money(k.amount), 'color:#5B6B78')).join('') + (r.otherIncome ? row('Other income', money(r.otherIncome)) : '');
+  h += row('Sales made (' + r.sales.bills + ' bills)', money(r.sales.total));
+  h += head('MONEY OUT') + row('Spent in the month', '<b style="font-size:15px">' + money(r.spent.total) + '</b>') + r.spent.cats.map(k => row(k.name, money(k.amount), 'color:#5B6B78')).join('');
+  h += head('STILL TO COLLECT') + row('Customers who owe (' + r.owed.count + ')', '<b style="color:#B3261E">' + money(r.owed.total) + '</b>') + r.owed.top.map(k => row(k.name, money(k.amount), 'color:#5B6B78')).join('');
+  if (r.jobs) h += row('Jobs: client still to pay', '<b style="color:#B3261E">' + money(r.jobs.toCollect) + '</b>') + r.jobs.top.map(k => row(k.name, money(k.amount), 'color:#5B6B78')).join('');
+  if (r.cards && r.cards.owed) h += row('Sewing and repairs', '<b style="color:#B3261E">' + money(r.cards.owed) + '</b>');
+  if (r.estimates) h += head('ESTIMATES') + row('Made this month (' + r.estimates.made + ')', money(r.estimates.madeTotal)) + row('Accepted', String(r.estimates.accepted));
+  if (r.jobs) h += head('JOBS') + row('Started', String(r.jobs.started)) + row('Completed', String(r.jobs.completed));
+  h += head('ROLLED OVER TO NEXT MONTH') + row('Debts from customers', money(r.owed.total));
+  if (r.jobs) h += row('Jobs still running', String(r.jobs.running));
+  if (r.estimates) h += row('Estimates waiting for an answer (' + r.estimates.waiting + ')', money(r.estimates.waitingTotal));
+  if (r.cards) h += row('Sewing and repairs: ready, not collected', String(r.cards.ready)) + row('Sewing and repairs still open', String(r.cards.open));
+  if (r.loans && (r.loans.gave || r.loans.borrowed)) h += row('Money people owe me (given out)', money(r.loans.gave)) + (r.loans.borrowed ? row('Money I owe', money(r.loans.borrowed)) : '');
+  return h + '<div style="margin-top:12px;text-align:center;color:#9AA5B1;font-size:11px">Powered by EasySales</div></div>';
+}
+async function monthSheet(month) {
+  month = month || today().slice(0, 7);
+  sheet('<h2>Month summary</h2><p class="muted small">Loading…</p>');
+  let r = null;
+  try { r = await api('x', { op: 'monthsum', month, today: today() }); } catch (e) { try { r = await kvGet('msum-' + month); } catch (x) { /* none */ } }
+  if (!r) { sheet('<h2>Month summary</h2><p class="muted">Needs internet the first time for this month.</p><button class="btn block" data-act="close">Close</button>'); return; }
+  if (!r.ok) { sheet('<h2>Month summary</h2><p class="muted">' + esc(errText(r.error)) + '</p><button class="btn block" data-act="close">Close</button>'); return; }
+  kvSet('msum-' + month, r).catch(() => {}); _ms = r;
+  sheet('<h2>Month summary</h2><label>Month</label><input id="msm" type="month" value="' + esc(month) + '" max="' + today().slice(0, 7) + '"><div class="card" style="padding:0;margin:8px 0;overflow:hidden">' + msPaper(r) + '</div>' +
+    '<button class="btn primary block" style="background:#16A34A;border-color:#16A34A" data-act="msImg">Send as a picture</button><button class="btn block" style="margin-top:6px;border-color:#16A34A;color:#16A34A" data-act="msPdf">Send as a PDF</button><button class="btn block" style="margin-top:6px" data-act="close">Close</button>');
+}
+document.addEventListener('change', ev => { if (ev.target && ev.target.id === 'msm' && ev.target.value) monthSheet(ev.target.value); });
+async function msCanvas() {
+  const host = document.createElement('div'); host.style.cssText = 'position:absolute;left:-9999px;top:0;width:560px;background:#fff'; host.innerHTML = msPaper(_ms); document.body.appendChild(host);
+  try { return await KL.h2c(host.firstChild, { scale: 2, backgroundColor: '#ffffff', logging: false }); } finally { host.remove(); }
+}
+async function msSend(kind, btn) {
+  if (!_ms) return; const lab = btn.textContent; btn.disabled = true; btn.textContent = 'Preparing…';
+  try {
+    const cv = await msCanvas(), nm = 'Month-summary-' + _ms.month;
+    if (kind === 'pdf') { const jb = await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.9)), f = new File([pdfOneJpeg(new Uint8Array(await jb.arrayBuffer()), cv.width, cv.height)], nm + '.pdf', { type: 'application/pdf' }); await sendFile(f, { title: 'Month summary', text: bizName() + ' - ' + monthName(_ms.month) }); }
+    else { const pb = await new Promise(r => cv.toBlob(r, 'image/png')); await sendFile(new File([pb], nm + '.png', { type: 'image/png' }), { title: 'Month summary', text: bizName() + ' - ' + monthName(_ms.month) }); }
+  } catch (e) { toast('Could not make it on this phone'); }
+  finally { btn.disabled = false; btn.textContent = lab; }
 }
 function owingSheet() {
   const list = derived().customers.filter(c => c.balance != null && c.balance > 0.004).sort((a, b) => b.balance - a.balance);
@@ -913,14 +967,7 @@ async function shareReceiptPdf(b, btn) {
   const lab = btn ? btn.textContent : ''; if (btn) { btn.disabled = true; btn.textContent = 'Preparing PDF…'; }
   try {
     const file = await rcptPdfFile(b);
-    if (navigator.canShare && navigator.canShare({ files: [file] })) {
-      try { await navigator.share({ files: [file], title: 'Receipt' }); }
-      catch (e) { if (e && e.name === 'AbortError') return; if (e && e.name === 'NotAllowedError') { toast('PDF is ready. Tap the button again to send it.'); return; } throw e; }
-    } else {
-      const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; document.body.appendChild(a); a.click(); a.remove();
-      toast('PDF saved. Now attach it in WhatsApp.');
-      const pn = rcptNum(); if (pn) setTimeout(() => window.open(waLink(pn, ''), '_blank', 'noopener'), 900);
-    }
+    await sendFile(file, { title: 'Receipt', phone: rcptNum(), text: bizName() + ' - receipt' });
   } catch (e) { toast('Could not make the PDF on this phone'); }
   finally { if (btn) { btn.disabled = false; btn.textContent = lab; } }
 }
@@ -936,9 +983,7 @@ async function rcptBlob(b) { const k = rcptKey(b); if (_rcptBlob && _rcptKey ===
 async function shareReceipt(b) {
   try {
     const blob = await rcptBlob(b), file = new File([blob], 'receipt-' + (b.date || today()) + '.png', { type: 'image/png' });
-    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: bizName() + ' receipt' }); return; }
-    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = file.name; document.body.appendChild(a); a.click(); a.remove();
-    toast('Receipt picture saved. Attach it in WhatsApp.');
+    await sendFile(file, { title: bizName() + ' receipt', phone: rcptNum(), text: bizName() + ' - receipt' });
   } catch (e) { if (e && e.name === 'NotAllowedError') toast('Receipt picture is ready. Tap Send again.'); else if (e && e.name !== 'AbortError') toast('Could not make the picture on this phone'); }
 }
   const rcptNum = () => { const e = $('#rwp'); return e ? e.value.trim() : ''; };
@@ -1186,7 +1231,7 @@ const ACT = {
   login: doLogin, logout,
   seturl: () => { localStorage.removeItem(LS('api')); S.apiUrl = ''; render(); },
   sync: () => syncNow(true),
-  menu: () => sheet('<h2>Menu</h2><div class="stats"><div class="stat wide"><span>Signed in as</span><b style="font-size:17px">' + esc(S.session.name) + '</b></div></div><br><button class="btn block" data-act="sync2">Send & refresh now</button><br><button class="btn block" data-act="phoneCheck">Check this phone</button><br><button class="btn danger block" data-act="logout2">Sign out</button><p class="small muted">EasySales version 3 · ' + S.queue.length + ' not sent</p>'),
+  menu: () => sheet('<h2>Menu</h2><div class="stats"><div class="stat wide"><span>Signed in as</span><b style="font-size:17px">' + esc(S.session.name) + '</b></div></div><br><button class="btn block" data-act="sync2">Send & refresh now</button><br><button class="btn block" data-act="plOpen">Send price list</button><br>' + (S.session.role === 'admin' ? '<button class="btn block" data-act="msOpen">Month summary</button><br>' : '') + '<button class="btn block" data-act="phoneCheck">Check this phone</button><br><button class="btn danger block" data-act="logout2">Sign out</button><p class="small muted">EasySales version 3 · ' + S.queue.length + ' not sent</p>'),
   sync2: () => { closeSheet(); syncNow(true); }, logout2: () => { closeSheet(); logout(); },
      sheetBack: () => { const prev = _sheetStack.pop(); if (prev) sheet(prev.html, true); },
   tab: d => { if (d.t !== S.tab) { S.tabHist = S.tabHist || []; S.tabHist.push(S.tab); if (S.tabHist.length > 20) S.tabHist.shift(); setTimeout(() => history.pushState({ es: 'tab' }, ''), 90); } S.tab = d.t; closeSheet(); render(); window.scrollTo(0, 0); if (d.t === 'dash' || d.t === 'cash') { if (navigator.onLine) fetchReport(); } if (d.t === 'setup' && navigator.onLine) loadLists(); if (d.t === 'history') loadHistory(); },
@@ -1229,6 +1274,9 @@ const ACT = {
   pcat: d => { S.pcat = d.c; render(true); },
   shareimg: () => { if (_receipt) shareReceipt(_receipt); },
   owing: () => owingSheet(),
+  msOpen: () => monthSheet(),
+  msImg: (d, btn) => msSend('img', btn),
+  msPdf: (d, btn) => msSend('pdf', btn),
   phoneCheck: () => phoneCheck(),
   phoneCopy: () => { try { navigator.clipboard.writeText(window._phoneCheckText || ''); toast('Copied. Send it to the owner.'); } catch (e) { toast('Could not copy. Take a screenshot instead.'); } },
   prImg: (d, btn) => prShare('img', btn),
@@ -1349,7 +1397,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Enter' && $('#lkey') 
 
 window.KL = {
   paintSave: () => paintStatus(), pcsLeft, stockTag, fmtPcs, lineName, prodOf,
-  S, ACT, ERR, ICON, LS, api, uid, waLink, payReceipt: p => payRcptSheet(p),
+  S, ACT, ERR, ICON, LS, api, uid, waLink, sendFile, payReceipt: p => payRcptSheet(p),
   h2c: async (el, o) => { if (!window.html2canvas) await new Promise((res, rej) => { const sc = document.createElement('script'); sc.src = 'html2canvas.min.js'; sc.onload = res; sc.onerror = rej; document.head.appendChild(sc); }); return window.html2canvas(el, o); }, word, bizName, cfg, logoSrc, receiptImage, kvGet, kvSet, shrinkImage, loadPhotos, esc, money, r2, sum, kk, $, today, nowTime, toast, sheet, closeSheet, putOne, delOne, derived, fetchReport, refreshCache, syncSoon, errText, WALKIN,
   fn: n => ({ render, tabsFor, historyHTML, receiptSheet, cashHTML }[n]),
   setFn: (n, f) => { if (n === 'render') render = f; else if (n === 'tabsFor') tabsFor = f; else if (n === 'historyHTML') historyHTML = f; else if (n === 'receiptSheet') receiptSheet = f; else if (n === 'cashHTML') cashHTML = f; }
