@@ -81,12 +81,6 @@
     return h;
   }
   ACT.dType = d => { D.type = d.k; render(true); };
-  const fillCust = ev => {
-    if (!D.edit || !ev.target || ev.target.id !== 'dc') return;
-    const c = (KL.derived ? KL.derived().customers : []).find(x => kk(x.name) === kk(ev.target.value)); if (!c) return;
-    const p = $('#dp'), l = $('#dl'); if (p && !p.value && c.phone) p.value = c.phone; if (l && !l.value && c.location) l.value = c.location;
-  };
-  document.addEventListener('change', fillCust); document.addEventListener('input', fillCust);
   document.addEventListener('input', ev => { if (ev.target.id !== 'dsq') return; D.q = ev.target.value; const q = D.q.trim().toLowerCase(); document.querySelectorAll('.dsrow').forEach(r => { r.style.display = !q || r.dataset.q.indexOf(q) >= 0 ? '' : 'none'; }); });
 
   /* ---------- money: materials + transport + labour - discount, then VAT, NHIL, GETFund on the same base ---------- */
